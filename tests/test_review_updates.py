@@ -122,6 +122,27 @@ def test_review_merge_keeps_old_text_until_approved(conn, fake_embedder, fake_ll
     assert "Aesthezy" in conn.execute("SELECT text FROM facts WHERE id=?", (new_fid,)).fetchone()[0]
 
 
+def test_undo_pending_review_removes_pending_rows(conn, fake_embedder, fake_llm):
+    from aesthezy import undo
+
+    config.set_setting(conn, "retain.review_updates", True)
+    conn.commit()
+    old_fid, old_sid = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Saigon.",
+        [_fact("User lives in Saigon.", op="update", target_id=f"fact:{old_fid}", obj="Saigon")],
+    )
+    res = retain(conn, [{"text": "I moved to Saigon."}], embedder=fake_embedder, llm=fake_llm)
+    new_fid = res["fact_ids"][0]
+    assert conn.execute("SELECT count(*) FROM pending_reviews WHERE status='pending'").fetchone()[0] == 1
+    out = undo.undo_last(conn, embedder=fake_embedder)
+    assert out["deleted_facts"] == 1
+    assert conn.execute("SELECT count(*) FROM pending_reviews").fetchone()[0] == 0
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "active"
+    assert conn.execute("SELECT status FROM summaries WHERE id=?", (old_sid,)).fetchone()[0] == "active"
+    assert conn.execute("SELECT count(*) FROM facts WHERE id=?", (new_fid,)).fetchone()[0] == 0
+
+
 def test_cli_review_pending(tmp_path, monkeypatch, capsys, fake_embedder, fake_llm):
     import json
 
