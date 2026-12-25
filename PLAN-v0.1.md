@@ -1,6 +1,6 @@
 # Aesthezy v0.1 — Kế hoạch build (brainstorming → design → implementation plan)
 
-> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — code trong `aesthezy/`, test trong `tests/` (**125 test pass**), dev set trong `scripts/eval_devset.py`. Plan giữ làm tài liệu thiết kế. · Owner: Van tam Le
+> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — code trong `aesthezy/`, test trong `tests/` (**128 test pass**), dev set trong `scripts/eval_devset.py`. Plan giữ làm tài liệu thiết kế. · Owner: Van tam Le
 > Skill dùng: **brainstorming** (claude-skills-library) — hiểu ý → khoá hiểu → thiết kế → decision log → plan.
 > Liên quan: `PLAN.md` (thiết kế v1 đầy đủ), `reports/embed-sweep-synthesis.md`, `reports/reranker-decision-synthesis.md`.
 > Review phản biện đầy đủ (điểm yếu cấu trúc + lựa chọn tốt hơn + sửa API context7): **§12**.
@@ -870,4 +870,21 @@ README.md
 - Docs: `README.md`, `docs/aesthezy-how-it-works.html`, `PLAN.md`, `PLAN-v0.1.md` cập nhật; thêm sơ đồ `docs/aesthezy-v0.1-flow.html` + PNG.
 
 **Kết quả:** **125 test pass**; dev set không đổi (có reranker: R@5 0.995, MRR 0.872, abstention 1.000, false abstain 0.000; không reranker: R@5 0.899, MRR 0.774, abstention 0.800, false abstain 0.005). `aesthezy doctor` không còn cảnh báo Gemini; `aesthezy init` chỉ hỏi LLM.
+
+### 13.7 R17 — TUI dẫn dắt (Textual) + cài vào freebuff-cli (2026-12-25)
+
+**Yêu cầu owner:** "build 1 cái TUI đẹp cho memory system; tôi không muốn cứ chạy là phải chạy command các kiểu đâu; tôi muốn chạy nó vào TUI xong nó hỏi các kiểu rồi okay" + "tôi tính cài nó vào freebuff-cli trên máy tôi, nếu được cài vào đó giùm để tôi test".
+
+**Đã build:**
+- `aesthezy/tui.py` (Textual >= 0.80, thêm vào dependencies): `AesthezyApp`, `SetupScreen`, `MainScreen`, `ConfirmScreen`.
+- **Setup wizard:** hỏi đường dẫn DB, Base URL / Model / API key (OpenAI-compatible), nút **Kiểm tra kết nối** (ping LLM) và **Bắt đầu** (tạo DB nếu chưa có, lưu `~/.aesthezy/config.json`, mở workspace).
+- **MainScreen 5 tab:** Tổng quan (stats + ký ức gần đây + nút tắt), Ghi nhớ (retain form + kết quả), Nhớ lại (recall form + bằng chứng/abstain), Ký ức (bảng facts/summaries, tìm/lọc, chi tiết, Pin/Unpin/Approve/Reject/Forget có xác nhận), Cài đặt (LLM config, preflight switch, kiểm tra LLM, doctor).
+- **CLI:** `aesthezy` không có subcommand → mở TUI; `aesthezy tui [--setup] [--offline]`; `--db` vẫn dùng được.
+- **CSS/UX:** dark theme, top bar trạng thái DB/facts/summaries/LLM, card thống kê, button variant màu, grid nút hành động trong panel chi tiết, focus đúng tab khi chuyển bằng nút.
+- **Screenshots:** `docs/tui-home.png`, `docs/tui-setup.png`, `docs/tui-memories.png`; README có mục "Guided TUI (no commands needed)".
+- **Tests:** `tests/test_tui.py` (3 test headless Textual: setup tạo DB + lưu config + mở MainScreen; retain → recall → pin/unpin → forget qua ConfirmScreen → lưu cài đặt; CLI no-args gọi TUI và `tui --setup`). Tổng **128 test pass**.
+- **Sửa bug phát hiện khi test:** `_do_forget`/`_pin_selected`/`_review_selected` gọi `_set_status("#mem_detail")` trên Markdown (sai kiểu) → thêm `_set_detail`; nút hành động 5 nút bị tràn ngang ở 140 cột → chuyển sang `Grid` 2 cột; `home_go_memories` không focus widget đích nên tab bị bật lại → focus `#mem_search`.
+- **Cài freebuff-cli:** `uv tool install -e D:\Github` để có lệnh `aesthezy` trên PATH + skill `~/.agents/skills/aesthezy/SKILL.md` hướng dẫn freebuff dùng `aesthezy` / `aesthezy tui` / retain / recall / forget.
+
+**Kết quả:** **128 test pass**; TUI headless smoke OK; screenshot đã kiểm tra; commit + push lên `LVT382009/aesthezy`.
 

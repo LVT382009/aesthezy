@@ -21,6 +21,7 @@ dependencies = [
   "numpy",
   "huggingface_hub>=1.0",
   "sqlite-vec==0.1.9",
+  "textual>=0.80",
 ]
 
 [project.optional-dependencies]

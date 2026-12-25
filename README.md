@@ -2,7 +2,7 @@
 
 Local-first, single-file agent memory. LLM-summarized, categorized, provenance-tracked, and truly forgettable.
 
-> Status: v0.1.0 — core memory (retain / recall / trust / forget) in one SQLite file. R16: decision model removed.
+> Status: v0.1.0 — core memory (retain / recall / trust / forget) in one SQLite file, plus a guided TUI. R16: decision model removed.
 
 ## What it does
 
@@ -23,6 +23,24 @@ uv venv .venv
 uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
 # or: pip install aesthezy
 ```
+
+## Guided TUI (no commands needed)
+
+Run `aesthezy` with no arguments (or `aesthezy tui`) to open a guided terminal UI. The first run asks for the database path and LLM endpoint, tests the connection, then opens the workspace:
+
+```bash
+aesthezy                 # guided setup on first run, then the TUI
+aesthezy tui --setup     # re-open the setup wizard
+aesthezy tui --offline   # recall existing memories without an LLM
+```
+
+![Aesthezy TUI home](docs/tui-home.png)
+
+The TUI has five tabs — **Tổng quan** (overview), **Ghi nhớ** (retain), **Nhớ lại** (recall), **Ký ức** (browse / pin / review / forget), and **Cài đặt** (settings + doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
+
+![Aesthezy TUI setup](docs/tui-setup.png)
+
+![Aesthezy TUI memories](docs/tui-memories.png)
 
 ## Quickstart (30 seconds)
 
@@ -83,6 +101,7 @@ All commands print JSON by default (agent-friendly); add `--human` for readable 
 
 | Command | Purpose |
 |---|---|
+| `aesthezy` / `aesthezy tui` | Guided terminal UI (setup wizard + memory workspace) |
 | `aesthezy init` | Create DB + config (asks for LLM base_url/model/key) |
 | `aesthezy retain "text"` | Redact → LLM extractive compression (quotes) + categorize + extract grounded facts → store |
 | `aesthezy ingest file.jsonl` | Batch retain sessions/messages (resumable) |

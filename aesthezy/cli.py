@@ -301,13 +301,22 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if res["ok"] else 1
 
 
+def cmd_tui(args: argparse.Namespace) -> int:
+    try:
+        from .tui import run_tui
+    except ImportError as exc:
+        return _fail(f"TUI requires textual: {exc}. Install with: pip install 'textual>=0.80'")
+    path = db.db_path_from_arg(args.db)
+    return run_tui(path, force_setup=bool(getattr(args, "setup", False)), offline=bool(args.offline))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="aesthezy", description="Local-first, single-file agent memory.")
     p.add_argument("--version", action="version", version=f"aesthezy {__version__}")
     p.add_argument("--db", default=None, help="path to the SQLite database (default: ./aesthezy.db)")
     p.add_argument("--offline", action="store_true", help="disable LLM (retain errors; recall works)")
     p.add_argument("--human", action="store_true", help="human-readable output instead of JSON")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd")
 
     s = sub.add_parser("init", help="create the database and configure the LLM endpoint")
     s.add_argument("--llm-base-url", default=None)
@@ -392,6 +401,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("doctor", help="environment / model / LLM checks")
     s.add_argument("--ping", action="store_true")
     s.set_defaults(func=cmd_doctor)
+
+    s = sub.add_parser("tui", help="guided terminal UI (no commands needed)")
+    s.add_argument("--setup", action="store_true", help="open the setup wizard even if config exists")
+    s.set_defaults(func=cmd_tui)
     return p
 
 
@@ -424,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     raw = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(_normalize_argv(raw))
+    if getattr(args, "cmd", None) is None:
+        args = parser.parse_args(_normalize_argv(raw + ["tui"]))
     try:
         return int(args.func(args))
     except FileNotFoundError as exc:
