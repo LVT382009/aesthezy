@@ -58,6 +58,58 @@ def test_retain_uses_timezone_for_message_and_fact_timestamps(conn, fake_embedde
     assert conn.execute("SELECT valid_from FROM summaries WHERE id=?", (res["summary_id"],)).fetchone()[0] == expected
 
 
+def test_recall_as_of_summaries_use_timezone(conn, fake_embedder, fake_llm):
+    from aesthezy.recall import recall
+
+    config.set_setting(conn, "timezone", "Asia/Ho_Chi_Minh")
+    conn.commit()
+    hcm = ZoneInfo("Asia/Ho_Chi_Minh")
+    fake_llm.override = {
+        "summary": "User lives in Hanoi.",
+        "category": "personal",
+        "facts": [
+            {
+                "text": "User lives in Hanoi.",
+                "subject": "user",
+                "predicate": "lives_in",
+                "object": "Hanoi",
+                "network": "world",
+                "confidence": 0.9,
+            }
+        ],
+        "entities": [],
+    }
+    r1 = retain(conn, [{"text": "I live in Hanoi.", "ts": "2026-01-01"}], embedder=fake_embedder, llm=fake_llm)
+    fake_llm.override = {
+        "summary": "User lives in Saigon.",
+        "category": "personal",
+        "facts": [
+            {
+                "text": "User lives in Saigon.",
+                "subject": "user",
+                "predicate": "lives_in",
+                "object": "Saigon",
+                "network": "world",
+                "confidence": 0.9,
+                "op": "update",
+                "target_id": f"fact:{r1['fact_ids'][0]}",
+            }
+        ],
+        "entities": [],
+    }
+    r2 = retain(conn, [{"text": "I live in Saigon.", "ts": "2026-06-01"}], embedder=fake_embedder, llm=fake_llm)
+    old_as_of = db.parse_ts("2026-03-01", tz=hcm)
+    res_old = recall(conn, "User lives in Hanoi", embedder=fake_embedder, reranker=None, use_decision=False, as_of=old_as_of, abstain_gate=False)
+    old_texts = " ".join(it["text"] for it in res_old["items"])
+    assert "Hanoi" in old_texts and "Saigon" not in old_texts
+    new_as_of = db.parse_ts("2026-07-01", tz=hcm)
+    res_new = recall(conn, "User lives in Saigon", embedder=fake_embedder, reranker=None, use_decision=False, as_of=new_as_of, abstain_gate=False)
+    new_texts = " ".join(it["text"] for it in res_new["items"])
+    assert "Saigon" in new_texts and "Hanoi" not in new_texts
+    assert conn.execute("SELECT valid_to FROM summaries WHERE id=?", (r1["summary_id"],)).fetchone()[0] == db.parse_ts("2026-06-01", tz=hcm)
+    assert conn.execute("SELECT valid_from FROM summaries WHERE id=?", (r2["summary_id"],)).fetchone()[0] == db.parse_ts("2026-06-01", tz=hcm)
+
+
 def test_cli_config_set_timezone_validates(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
     monkeypatch.setattr("aesthezy.config.load_file_config", lambda: {})
