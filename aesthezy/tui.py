@@ -33,7 +33,7 @@ from . import Memory, config, db, doctor, index
 from .forget import forget as forget_memory
 from .llm import LLMClient
 from .recall import recall
-from .retain import retain
+from .retain import ingest_file, retain
 
 
 def _file_llm() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -138,6 +138,14 @@ def _worker_retain(db_path: Path, text: str, defaults: dict[str, Any], offline: 
     conn = db.connect(db_path)
     try:
         return retain(conn, text, defaults=defaults, offline=offline or None)
+    finally:
+        conn.close()
+
+
+def _worker_ingest(db_path: Path, path: str, offline: bool) -> dict[str, Any]:
+    conn = db.connect(db_path)
+    try:
+        return ingest_file(conn, path, offline=offline or None)
     finally:
         conn.close()
 
@@ -374,6 +382,9 @@ class MainScreen(Screen):
                                 id="retain_trust",
                                 allow_blank=False,
                             )
+                        with Horizontal(classes="form_row"):
+                            yield Input(placeholder="hoặc đường dẫn file JSONL để ingest…", id="retain_file")
+                            yield Button("Ingest file", id="retain_file_btn", variant="default")
                         with Horizontal(classes="button_row"):
                             yield Button("Ghi nhớ", id="retain_btn", variant="primary")
                             yield Button("Xoá nội dung", id="retain_clear", variant="default")
@@ -667,6 +678,8 @@ class MainScreen(Screen):
             self.query_one("#mem_search", Input).focus()
         elif bid == "retain_btn":
             await self._do_retain()
+        elif bid == "retain_file_btn":
+            await self._do_ingest()
         elif bid == "retain_clear":
             self.query_one("#retain_text", TextArea).text = ""
             self.query_one("#retain_result", Markdown).update("")
@@ -856,6 +869,40 @@ class MainScreen(Screen):
             self._set_status("#retain_status", "Đã ghi nhớ.", "#3fb950")
         except Exception as exc:
             self._set_status("#retain_status", f"Lỗi: {exc}", "#f85149")
+        finally:
+            self._busy = False
+            button.disabled = False
+
+    async def _do_ingest(self) -> None:
+        if self._busy:
+            return
+        path = self.query_one("#retain_file", Input).value.strip()
+        if not path:
+            self._set_status("#retain_status", "Nhập đường dẫn file JSONL cần ingest.", "#f0c674")
+            return
+        self._busy = True
+        button = self.query_one("#retain_file_btn", Button)
+        button.disabled = True
+        self._set_status("#retain_status", "Đang ingest file JSONL…", "#58a6ff")
+        self.query_one("#retain_result", Markdown).update("")
+        try:
+            res = await asyncio.to_thread(_worker_ingest, self.db_path, path, self.offline)
+            self._refresh_all()
+            lines = [
+                "### Kết quả ingest",
+                f"- Sessions: `{res.get('sessions', 0)}`",
+                f"- Summaries: `{res.get('summaries', 0)}`",
+                f"- Facts: `{res.get('facts', 0)}`",
+            ]
+            errors = res.get("errors") or []
+            if errors:
+                lines.append(f"- Lỗi: `{len(errors)}`")
+                for err in errors[:5]:
+                    lines.append(f"  - `{err.get('session_id')}`: {err.get('error')}")
+            self.query_one("#retain_result", Markdown).update("\n".join(lines))
+            self._set_status("#retain_status", "Đã ingest file.", "#3fb950")
+        except Exception as exc:
+            self._set_status("#retain_status", f"Lỗi ingest: {exc}", "#f85149")
         finally:
             self._busy = False
             button.disabled = False

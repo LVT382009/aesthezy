@@ -180,6 +180,40 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
     asyncio.run(run())
 
 
+def test_tui_ingest_file(tmp_path, monkeypatch, mock_server, fake_embedder, fake_reranker):
+    _env(monkeypatch, mock_server, tmp_path)
+    _fake_models(monkeypatch, fake_embedder, fake_reranker)
+    db_path = tmp_path / "tui.db"
+    conn = db.init_db(db_path)
+    conn.close()
+    jsonl = tmp_path / "sessions.jsonl"
+    jsonl.write_text(
+        json.dumps({"session_id": "s1", "messages": ["I prefer dark mode."]}) + "\n",
+        encoding="utf-8",
+    )
+    app = AesthezyApp(db_path, force_setup=False)
+
+    async def run() -> None:
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            tabs = screen.query_one("#tabs", TabbedContent)
+            tabs.active = "tab_remember"
+            await pilot.pause()
+            screen.query_one("#retain_file", Input).value = str(jsonl)
+            await pilot.click("#retain_file_btn")
+            await _wait_for(
+                pilot,
+                lambda: "Đã ingest file" in str(screen.query_one("#retain_status", Static).render()),
+            )
+            assert screen.conn.execute("SELECT count(*) FROM summaries").fetchone()[0] == 1
+            assert screen.conn.execute("SELECT count(*) FROM facts").fetchone()[0] >= 1
+            if screen.memory is not None:
+                screen.memory.close()
+
+    asyncio.run(run())
+
+
 def test_tui_status_handles_markup_like_error_text(tmp_path, monkeypatch, mock_server):
     _env(monkeypatch, mock_server, tmp_path)
     db_path = tmp_path / "tui.db"
