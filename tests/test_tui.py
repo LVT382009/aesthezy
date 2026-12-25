@@ -42,6 +42,12 @@ def test_tui_setup_creates_db_and_opens_main(tmp_path, monkeypatch, mock_server)
             await pilot.pause()
             assert isinstance(app.screen, SetupScreen)
             assert app.screen.query_one("#setup_db_path", Input).value == str(db_path)
+            await pilot.click("#setup_test")
+            await _wait_for(
+                pilot,
+                lambda: "Kết nối OK" in str(app.screen.query_one("#setup_status", Static).render()),
+            )
+            assert not db_path.exists()
             await pilot.click("#setup_start")
             await _wait_for(pilot, lambda: isinstance(app.screen, MainScreen))
             await pilot.pause()

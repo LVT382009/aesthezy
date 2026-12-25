@@ -129,8 +129,8 @@ def _worker_forget(db_path: Path, kind: str, oid: int) -> dict[str, Any]:
         conn.close()
 
 
-def _worker_ping(db_path: Path, cfg: dict[str, Any]) -> dict[str, Any]:
-    conn = db.connect(db_path)
+def _worker_ping(cfg: dict[str, Any]) -> dict[str, Any]:
+    conn = db.init_db(":memory:")
     try:
         return LLMClient(conn, cfg=cfg).ping()
     finally:
@@ -226,7 +226,7 @@ class SetupScreen(Screen):
         self._status("Đang kiểm tra kết nối LLM…", "#58a6ff")
         try:
             cfg = _llm_cfg(base, model, _resolve_key(key))
-            res = await asyncio.to_thread(_worker_ping, Path(db_path).expanduser(), cfg)
+            res = await asyncio.to_thread(_worker_ping, cfg)
             self._status(f"Kết nối OK — model trả lời: {str(res)[:120]}", "#3fb950")
         except Exception as exc:
             self._status(f"Lỗi kết nối: {exc}", "#f85149")
@@ -813,7 +813,7 @@ class MainScreen(Screen):
         self._set_status("#set_status", "Đang kiểm tra kết nối LLM…", "#58a6ff")
         try:
             cfg = _llm_cfg(base, model, _resolve_key(key))
-            res = await asyncio.to_thread(_worker_ping, self.db_path, cfg)
+            res = await asyncio.to_thread(_worker_ping, cfg)
             self._set_status("#set_status", f"Kết nối OK — model trả lời: {str(res)[:120]}", "#3fb950")
         except Exception as exc:
             self._set_status("#set_status", f"Lỗi kết nối: {exc}", "#f85149")
