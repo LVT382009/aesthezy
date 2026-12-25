@@ -1,6 +1,6 @@
 # Aesthezy v0.1 — Kế hoạch build (brainstorming → design → implementation plan)
 
-> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — code trong `aesthezy/`, test trong `tests/` (**128 test pass**), dev set trong `scripts/eval_devset.py`. Plan giữ làm tài liệu thiết kế. · Owner: Van tam Le
+> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — code trong `aesthezy/`, test trong `tests/` (**137 test pass**), dev set trong `scripts/eval_devset.py`. Plan giữ làm tài liệu thiết kế. · Owner: Van tam Le
 > Skill dùng: **brainstorming** (claude-skills-library) — hiểu ý → khoá hiểu → thiết kế → decision log → plan.
 > Liên quan: `PLAN.md` (thiết kế v1 đầy đủ), `reports/embed-sweep-synthesis.md`, `reports/reranker-decision-synthesis.md`.
 > Review phản biện đầy đủ (điểm yếu cấu trúc + lựa chọn tốt hơn + sửa API context7): **§12**.
@@ -887,4 +887,16 @@ README.md
 - **Cài freebuff-cli:** `uv tool install -e D:\Github` để có lệnh `aesthezy` trên PATH + skill `~/.agents/skills/aesthezy/SKILL.md` hướng dẫn freebuff dùng `aesthezy` / `aesthezy tui` / retain / recall / forget.
 
 **Kết quả:** **128 test pass**; TUI headless smoke OK; screenshot đã kiểm tra; commit + push lên `LVT382009/aesthezy`.
+
+### 13.8 R19 — Decision model trở lại dạng LLM yes/no (2026-12-25)
+
+**Yêu cầu owner:** "tôi nghĩ là chúng ta sẽ cần decision model lại đó, embed sẽ múc mấy cái liên quan lại còn decision model sẽ chọn yes/no xem nó có đúng ko á" + "hoặc chúng ta cần 1 model llm nhỏ" + cung cấp model `respan/span-01-lite` (Pollinations, TypeSafe `noul`).
+
+**Đã build:**
+- `aesthezy/decide.py`: decision model là LLM riêng, cấu hình `decision.enabled` (mặc định `auto`), `decision.model`, `decision.base_url`, `decision.api_key` (rỗng → fallback LLM chính), `decision.max_candidates=8`, `decision.noul_threshold=0.5`, `decision.min_confidence=0.0`, `decision.timeout_s=30`, `decision.format=auto`.
+- Recall gọi decision model sau rerank, trước abstention: chỉ giữ candidate `relevant=true`; khi judge trả lời thì bỏ qua threshold score; judge lỗi/không khả dụng → fallback threshold cũ. Packet có `decision` metadata (`used`, `model`, `decisions`, `kept_ids`, `error`).
+- Respan TypeSafe (`respan/span-01-lite`, `span-*`) tự động gửi `{state, questions:{id:{type:"noul",instructions}}}` qua `LLMClient.chat_json_raw`; đọc `noul` probability. Model thường dùng prompt JSON yes/no.
+- `LLMClient.chat_json_raw` (raw user message, cache/audit/daily guard); `config.resolve_decision_config`; `doctor` báo decision config; CLI `recall --no-decision`; env `AESTHEZY_DECISION_*`; TUI Settings có field **Decision model**.
+- Tests: `tests/test_decide.py` (parse yes/no, numeric id, TypeSafe noul, config fallback/override), `tests/test_recall.py` (filter green/pizza, accept below threshold, reject all, fallback on error), TUI settings test. Tổng **137 test pass**.
+- Live test với `respan/span-01-lite`: `i hate what?` → trả `fact:3` + `summary:3` (trước đây abstain 0.413 < 0.53); `what's my favourite color?` → chỉ green, reject pizza; `quantum entanglement on Mars` → abstain `decision model rejected all candidates`.
 

@@ -1906,7 +1906,7 @@ sup a {
         </li>
         <li>
           <strong>Áp dụng op, lọc trùng, phân loại.</strong>
-          <p>LLM đã chọn <code>op</code> cho từng fact: <code>merge</code> gộp fact trùng vào bản cũ (thêm nguồn, confidence, trust; viết lại câu nếu có chi tiết mới); <code>update</code> thay bản lỗi thời — bản cũ thành <code>superseded</code> (giữ lịch sử, không xoá cứng) và summary cũ còn nêu fact lỗi thời cũng thành <code>superseded</code>; <code>skip</code> khi đã có y hệt; <code>add</code> fact mới. Target sai/không còn active → quay về <code>add</code>. Safety net: fact mới vẫn qua lọc trùng ngữ nghĩa (cosine &lt; 0,15 và cùng slot hoặc cùng object; khác object thì giữ cả hai — “thích trà” và “thích cà phê” là hai fact), nhưng <strong>embedding không được làm trọng tài phủ định</strong>: cosine của blink không phân biệt “X” với “không X” (đo thật: “prefers dark mode” vs “does not prefer dark mode” chỉ cách 0,055), nên dedup không gộp khi lệch phủ định, vòng kiểm tra mâu thuẫn coi cùng-object lệch phủ định là mâu thuẫn tất định, và <code>merge</code>/<code>skip</code> của LLM mà lệch phủ định với target sẽ chuyển thành <code>update</code>. Không cho <code>update</code> ghi đè fact đa giá trị (trừ khi cùng thực thể đổi phiên bản, ví dụ Python 3.12 → 3.13), và untrusted không được merge/update trusted. <code>network</code> do LLM quyết định; <strong>R16 đã bỏ decision model khỏi project</strong> — fact legacy không có <code>op</code> chỉ qua rule đơn giản trong retain, không gọi model phán quyết nào; retain không chấm <code>importance</code> (cột giữ cho v1.5).</p>
+          <p>LLM đã chọn <code>op</code> cho từng fact: <code>merge</code> gộp fact trùng vào bản cũ (thêm nguồn, confidence, trust; viết lại câu nếu có chi tiết mới); <code>update</code> thay bản lỗi thời — bản cũ thành <code>superseded</code> (giữ lịch sử, không xoá cứng) và summary cũ còn nêu fact lỗi thời cũng thành <code>superseded</code>; <code>skip</code> khi đã có y hệt; <code>add</code> fact mới. Target sai/không còn active → quay về <code>add</code>. Safety net: fact mới vẫn qua lọc trùng ngữ nghĩa (cosine &lt; 0,15 và cùng slot hoặc cùng object; khác object thì giữ cả hai — “thích trà” và “thích cà phê” là hai fact), nhưng <strong>embedding không được làm trọng tài phủ định</strong>: cosine của blink không phân biệt “X” với “không X” (đo thật: “prefers dark mode” vs “does not prefer dark mode” chỉ cách 0,055), nên dedup không gộp khi lệch phủ định, vòng kiểm tra mâu thuẫn coi cùng-object lệch phủ định là mâu thuẫn tất định, và <code>merge</code>/<code>skip</code> của LLM mà lệch phủ định với target sẽ chuyển thành <code>update</code>. Không cho <code>update</code> ghi đè fact đa giá trị (trừ khi cùng thực thể đổi phiên bản, ví dụ Python 3.12 → 3.13), và untrusted không được merge/update trusted. <code>network</code> do LLM quyết định; <strong>R19: decision model trở lại</strong> dưới dạng LLM yes/no judge ở recall (không dùng cho retain); fact legacy không có <code>op</code> vẫn qua rule đơn giản trong retain; retain không chấm <code>importance</code> (cột giữ cho v1.5).</p>
         </li>
         <li>
           <strong>Embed, nối liên kết, rồi ghi vào tủ.</strong>
@@ -2053,9 +2053,9 @@ sup a {
           <path class="edge" data-layer="recall" d="M240,340 L240,382" marker-end="url(#arr-recall)"/>
 
           <rect class="node" data-layer="trust" x="8" y="384" width="288" height="104" rx="10"/>
-          <text class="t" x="24" y="410">Abstention gate — 2 tầng</text>
-          <text class="s sm" x="24" y="434">1) điểm sau rerank &lt; τ → không chắc</text>
-          <text class="s sm" x="24" y="454">2) không còn decision model</text>
+          <text class="t" x="24" y="410">Decision model + abstention</text>
+          <text class="s sm" x="24" y="434">1) decision model chấm yes/no từng candidate</text>
+          <text class="s sm" x="24" y="454">2) fallback: điểm sau rerank &lt; τ → không chắc</text>
           <text class="s sm" x="24" y="474">không chắc → abstain: true</text>
           <path class="edge dashed" data-layer="trust" d="M100,488 L100,510" marker-end="url(#arr-trust)"/>
           <rect class="node ghost" data-layer="trust" x="8" y="512" width="288" height="56" rx="8"/>
@@ -2105,7 +2105,7 @@ sup a {
         </li>
         <li>
           <strong>Abstention gate (cổng tự nhận không biết) và token budget.</strong>
-          <p>Một tầng threshold: điểm cao nhất sau rerank &lt; τ (hoặc điểm dense &lt; τ khi không rerank) thì không đủ chắc; <strong>R16 đã bỏ decision model</strong> nên không còn <code>check_abstention</code>. Không chắc → <code>{abstain: true, reason}</code> để agent nói “tôi không nhớ”. Nếu đủ chắc: xếp hạng rồi cắt theo trần 6.000 token (đơn vị chữ mà LLM đọc; chỉnh được 4k–8k); mỗi item có citation <code>[summary_id | fact_id | session_id | ts | speaker | trust | category]</code> và header <code>instruction_authority: none</code>.</p>
+          <p><strong>R19: decision model</strong> (LLM yes/no judge, có thể là model nhỏ riêng qua <code>decision.model</code>) nhận query + top candidate sau rerank và chấm <code>relevant</code> true/false cho từng candidate; chỉ giữ candidate được yes và bỏ qua threshold khi judge trả lời. Nếu judge tắt/lỗi/không có → fallback threshold: điểm cao nhất sau rerank &lt; τ (hoặc dense &lt; τ khi không rerank) thì không đủ chắc. Không chắc → <code>{abstain: true, reason}</code> để agent nói “tôi không nhớ”. Nếu đủ chắc: xếp hạng rồi cắt theo trần 6.000 token (đơn vị chữ mà LLM đọc; chỉnh được 4k–8k); mỗi item có citation <code>[summary_id | fact_id | session_id | ts | speaker | trust | category]</code> và header <code>instruction_authority: none</code>.</p>
         </li>
       </ol>
       <aside class="note block">
@@ -2442,7 +2442,7 @@ sup a {
     <section id="model">
       <p class="layer-tag">Các mảnh ghép</p>
       <h2>Model nào làm gì, và bạn điều khiển thế nào</h2>
-      <p class="intro">Aesthezy không tự huấn luyện model. Nó ghép các model nhỏ chạy local (blink + mMARCO) với một LLM bên ngoài (bắt buộc cho retain). <strong>R16: decision model đã bị bỏ khỏi project.</strong></p>
+      <p class="intro">Aesthezy không tự huấn luyện model. Nó ghép các model nhỏ chạy local (blink + mMARCO) với một LLM bên ngoài (bắt buộc cho retain) và một <strong>decision model</strong> tuỳ chọn (LLM nhỏ chấm yes/no ở recall; R19).</p>
       <div class="table block">
         <table>
           <thead>
@@ -2489,7 +2489,7 @@ sup a {
       </div>
       <aside class="note block">
         <strong>Chi phí $0 nghĩa là gì?</strong>
-        Hai model local chính nặng khoảng 182 MB, tải một lần rồi chạy offline. LLM lớp 1 có thể là Ollama/llama.cpp trên máy (không cần key) hoặc API gói miễn phí; guard 500 call/ngày cho LLM, không auto-spend. Decision model đã bị bỏ khỏi project (R16). Dự án dự kiến phát hành theo giấy phép MIT.
+        Hai model local chính nặng khoảng 182 MB, tải một lần rồi chạy offline. LLM lớp 1 có thể là Ollama/llama.cpp trên máy (không cần key) hoặc API gói miễn phí; guard 500 call/ngày cho LLM, không auto-spend. Decision model (R19) là LLM nhỏ tuỳ chọn, có thể trỏ sang endpoint/model riêng; nếu tắt hoặc lỗi thì recall fallback threshold. Dự án dự kiến phát hành theo giấy phép MIT.
       </aside>
 
       <h3>Bạn ra lệnh cho thư ký bằng những câu ngắn</h3>
@@ -2555,8 +2555,8 @@ m.forget(...)   # xoá thật + verify</code></pre>
     </section>
 
     <footer>
-      <p class="status-line"><span class="badge" data-color="success">Đã build v0.1.0</span> <strong>Trạng thái hiện tại: đã build v0.1.0 (2026-12-25) — 128 test pass, dev set 213 query R@5 0.995, MRR 0.872, abstention 1.000 (có reranker); 0.899 / 0.774 / 0.800 (không reranker). R16: đã bỏ decision model. R17: thêm TUI dẫn dắt (Textual).</strong></p>
-      <p>Trang này tóm tắt thiết kế Aesthezy v0.1 đã chốt trong <code>PLAN.md</code> và <code>PLAN-v0.1.md</code> (cập nhật 24–25/12/2026), phản ánh bản build v0.1.0 + R15 (nén trích xuất, quote grounding, negation guard, calibrate abstention) + R16 (bỏ decision model khỏi project) + R17 (TUI dẫn dắt). Ví dụ trong trang là minh hoạ.</p>
+      <p class="status-line"><span class="badge" data-color="success">Đã build v0.1.0</span> <strong>Trạng thái hiện tại: đã build v0.1.0 (2026-12-25) — 137 test pass, dev set 213 query R@5 0.995, MRR 0.872, abstention 1.000 (có reranker); 0.899 / 0.774 / 0.800 (không reranker). R17: TUI dẫn dắt (Textual). R19: decision model LLM yes/no (Respan TypeSafe noul).</strong></p>
+      <p>Trang này tóm tắt thiết kế Aesthezy v0.1 đã chốt trong <code>PLAN.md</code> và <code>PLAN-v0.1.md</code> (cập nhật 24–25/12/2026), phản ánh bản build v0.1.0 + R15 (nén trích xuất, quote grounding, negation guard, calibrate abstention) + R17 (TUI dẫn dắt) + R19 (decision model LLM yes/no). Ví dụ trong trang là minh hoạ.</p>
       <p>Người lập kế hoạch: Van tam Le · Trang tổng hợp ngày 25/12/2026.</p>
     </footer>
   </main>

@@ -15,6 +15,7 @@ def _env(monkeypatch, mock_server, tmp_path):
     monkeypatch.setenv("AESTHEZY_LLM_BASE_URL", mock_server.base_url)
     monkeypatch.setenv("AESTHEZY_LLM_MODEL", "mock-model")
     monkeypatch.setenv("AESTHEZY_LLM_API_KEY", "k")
+    monkeypatch.setenv("AESTHEZY_DECISION_ENABLED", "0")
 
 
 def _fake_models(monkeypatch, fake_embedder, fake_reranker):
@@ -136,11 +137,13 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
             screen.query_one("#set_base_url", Input).focus()
             await pilot.pause()
             screen.query_one("#set_model", Input).value = "mock-model-2"
+            screen.query_one("#set_decision_model", Input).value = "small-judge"
             await pilot.click("#set_save")
             await pilot.pause()
             assert "Đã lưu cài đặt" in str(screen.query_one("#set_status", Static).render())
             saved = json.loads((tmp_path / "home" / "config.json").read_text(encoding="utf-8"))
             assert saved["llm"]["model"] == "mock-model-2"
+            assert saved["decision"]["model"] == "small-judge"
 
             if screen.memory is not None:
                 screen.memory.close()

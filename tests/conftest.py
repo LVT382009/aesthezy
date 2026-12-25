@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from aesthezy import db
+from aesthezy import config, db
 
 
 class FakeEmbedder:
@@ -192,6 +192,8 @@ def fake_llm() -> FakeLLM:
 @pytest.fixture
 def conn(tmp_path):
     c = db.init_db(tmp_path / "test.db")
+    config.set_setting(c, "decision.enabled", False)
+    c.commit()
     yield c
     c.close()
 

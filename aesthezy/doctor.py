@@ -73,6 +73,15 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
             except LLMError as exc:
                 out["llm"]["ping"] = {"ok": False, "error": str(exc)[:300]}
                 out["warnings"].append("LLM ping failed: " + str(exc)[:160])
+        decision_cfg = config.resolve_decision_config(conn, offline=offline)
+        out["decision"] = {
+            "enabled": decision_cfg["enabled"],
+            "model": decision_cfg["model"],
+            "base_url": decision_cfg["base_url"],
+            "has_api_key": bool(decision_cfg["api_key"]),
+            "max_candidates": decision_cfg["max_candidates"],
+            "min_confidence": decision_cfg["min_confidence"],
+        }
         conn.close()
     else:
         out["llm"] = {"configured": False, "enabled": False, "required_for_retain": True}

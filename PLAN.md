@@ -1,6 +1,6 @@
 # Aesthezy — Kế hoạch xây dựng memory system
 
-> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — core memory (retain / recall / trust / forget) + TUI dẫn dắt (R17); 128 test pass; R16 đã bỏ decision model. Thiết kế v1 + kế hoạch build v0.1 giữ làm tài liệu.
+> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — core memory (retain / recall / trust / forget) + TUI dẫn dắt (R17) + decision model LLM yes/no (R19); 137 test pass. Thiết kế v1 + kế hoạch build v0.1 giữ làm tài liệu.
 > Owner: Van tam Le · Captain: Captain · Cập nhật: 2026-12-24
 > Tên: **Aesthezy** (chốt 2026-12-24; tên cũ Loci/Palimpsest/Engram). Đã check PyPI + GitHub: `aesthezy` còn trống (2026-12-24).
 
@@ -261,3 +261,5 @@ Mọi record có `content_hash`; summaries/facts trỏ `source_ids` (metadata); 
 - [ ] Chốt ngưỡng cụ thể: dedup distance 0.15, abstention τ, RRF dense weight 0.8, token budget 6k, max_untrusted 2 — calibrate trên dev set khó ở P4.
 - [ ] Viết schema SQLite đầy đủ (DDL + trigger FTS5 + vec0 + indexes) trước M0 — đã có bản revised trong `PLAN-v0.1.md` §5.
 - [ ] Implementation plan chi tiết (task breakdown) — đã có P0–P6 trong `PLAN-v0.1.md` §8.
+
+28. (2026-12-25) **Decision model trở lại (R19):** owner yêu cầu embedding/rerank kéo candidate còn decision model chấm yes/no xem có đúng không (case `i hate what?` bị threshold 0.413 < 0.53 bỏ qua fact “The user hates vegetable.”; case `favourite color` kéo cả pizza). Đã thêm `aesthezy/decide.py`: decision model là LLM riêng (`decision.model` / `decision.base_url` / `decision.api_key`, rỗng thì fallback LLM chính; `decision.enabled=auto`; `decision.max_candidates=8`; `decision.noul_threshold=0.5`). Recall gọi decision model sau rerank, chỉ giữ candidate `relevant=true`, bỏ qua threshold khi judge trả lời; judge lỗi/không có → fallback threshold cũ. Hỗ trợ Respan TypeSafe (`respan/span-01-lite`, `span-*`) tự động: gửi `{state, questions:{id:{type:"noul",instructions}}}` qua `chat_json_raw`, đọc `noul` probability; model thường dùng prompt JSON yes/no. Thêm `--no-decision`, `AESTHEZY_DECISION_ENABLED`, TUI Settings field Decision model, doctor báo decision config; test decision/recall/TUI. **137 test pass**; live test với `respan/span-01-lite`: `i hate what?` → trả fact:3 + summary:3; `favourite color` → chỉ green; `quantum entanglement on Mars` → abstain.

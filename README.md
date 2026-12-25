@@ -2,12 +2,12 @@
 
 Local-first, single-file agent memory. LLM-summarized, categorized, provenance-tracked, and truly forgettable.
 
-> Status: v0.1.0 — core memory (retain / recall / trust / forget) in one SQLite file, plus a guided TUI. R16: decision model removed.
+> Status: v0.1.0 — core memory (retain / recall / trust / forget) in one SQLite file, plus a guided TUI. R19: decision model restored as an LLM yes/no judge (supports Respan TypeSafe `noul` models).
 
 ## What it does
 
 - **Retain** — messages are redacted (secrets/PII masked), then an OpenAI-compatible LLM sees the relevant existing memories and **compresses by deletion, not rewriting**: it returns verbatim `quotes` spans from the conversation (filler/greetings/process chatter deleted; names, numbers, dates, deadlines, commitments, negations, exceptions, and identifiers kept character-for-character), a category, structured facts (each with a verbatim `quote`), entities, and an op per fact (`add` / `update` / `merge` / `skip`). Quotes are validated **in memory** against the redacted source: the summary is the kept spans joined with `" … "` (≤200 words), a fact whose quote is not found in the source is dropped, and an invalid quote span is dropped; if no valid quote remains, retain falls back to the legacy `summary` field. Retain applies the ops: duplicates are merged, outdated facts are superseded bi-temporally (old summaries that still state them are superseded too), and new facts go through dedup + contradiction safety nets (embedding similarity never merges/skips across a negation flip). Before calling the LLM, `retain`/`ingest` send a small **preflight ping** to verify the model actually responds; if it fails, nothing is written (disable with `llm.preflight=false` or `--no-preflight`). **Raw/verbatim messages are never stored in the DB**; only the validated summary, facts, and source metadata (hash/time/actor/session/trust). Audit `summarize` records `summary_source` and `quote_stats`.
-- **Recall** — hybrid search over summaries + facts (BM25 + local blink embeddings + time/entity hints + graph 1-hop) → RRF → bounded trust occupancy → core memory (pinned trusted facts) → category boost → mMARCO reranker → abstention gate (calibrated thresholds: `tau_rerank=0.53`, `tau_dense=0.31`; these are calibrated score thresholds, not answerability probabilities) → 6k token budget → cited evidence packet (`instruction_authority: none`).
+- **Recall** — hybrid search over summaries + facts (BM25 + local blink embeddings + time/entity hints + graph 1-hop) → RRF → bounded trust occupancy → core memory (pinned trusted facts) → category boost → mMARCO reranker → **decision model** (LLM yes/no judge over the top candidates; keeps only `relevant=true`, overrides the score threshold when it answers) → abstention gate (fallback calibrated thresholds: `tau_rerank=0.53`, `tau_dense=0.31`) → 6k token budget → cited evidence packet (`instruction_authority: none`).
 - **Trust** — trusted / untrusted / quarantined levels, provenance non-amplification (`trust = min(sources)`), injection scanner + quarantine + review queue, bi-temporal supersede (never delete on contradiction), audit log.
 - **Forget** — hard-delete cascade + FTS rebuild + `secure_delete` + `wal_checkpoint(TRUNCATE)` + `VACUUM` + tombstones + byte-level verify.
 
@@ -74,6 +74,12 @@ Or edit `~/.aesthezy/config.json`:
     "base_url": "https://api.openai.com/v1",
     "api_key": "sk-...",
     "model": "gpt-4o-mini"
+  },
+  "decision": {
+    "enabled": "auto",
+    "base_url": "https://gen.pollinations.ai/v1",
+    "api_key": "sk-...",
+    "model": "respan/span-01-lite"
   }
 }
 ```
@@ -93,7 +99,7 @@ Model roles in v0.1 (deliberately narrow):
 - **blink (embedding)** — candidate retrieval only. Cosine similarity is not treated as a semantic-equivalence or contradiction oracle: dedup/merge/skip refuse to merge across a negation flip, and the contradiction loop treats same-object negation flips deterministically.
 - **mMARCO (reranker)** — ranks candidates only. Its top score is a calibrated threshold feature for abstention, not an answerability probability.
 - **LLM** — extractive compression + quote grounding + `add/update/merge/skip` decisions; never the sole authority (quotes are verified against the source, trust/negation/multi-valued guards apply).
-- **Decision model** — removed in R16 (Gemini Decision 1, heuristic provider, `decision_cache`, `GEMINI_API_KEY`, `decision.*`). Facts without an explicit `op` (legacy models) pass a small deterministic rule in retain; contradiction checks are deterministic (negation + slot conflict); recall abstention is the calibrated threshold only. The `importance` column is reserved for v1.5 outcome learning.
+- **Decision model (R19)** — optional LLM yes/no judge used by recall after embedding + rerank. It receives the query and top candidates and returns `relevant` true/false per candidate; recall keeps only `true` and skips the score threshold when the judge answers. Configure it separately with `decision.model` / `decision.base_url` / `decision.api_key` (empty fields fall back to the main LLM), or disable with `decision.enabled=false` / `AESTHEZY_DECISION_ENABLED=0` / `aesthezy recall --no-decision`. Respan TypeSafe models (`respan/span-01-lite`, `span-*`) are auto-detected and called with the native `{state, questions:{id:{type:"noul",instructions}}}` format; other models use a JSON yes/no prompt. If the judge is unavailable or errors, recall falls back to the calibrated thresholds (`tau_rerank=0.53`, `tau_dense=0.31`).
 
 ## CLI
 
@@ -105,7 +111,7 @@ All commands print JSON by default (agent-friendly); add `--human` for readable 
 | `aesthezy init` | Create DB + config (asks for LLM base_url/model/key) |
 | `aesthezy retain "text"` | Redact → LLM extractive compression (quotes) + categorize + extract grounded facts → store |
 | `aesthezy ingest file.jsonl` | Batch retain sessions/messages (resumable) |
-| `aesthezy recall "query"` | Hybrid recall → cited evidence packet |
+| `aesthezy recall "query"` | Hybrid recall → decision model yes/no judge → cited evidence packet (`--no-decision` skips the judge) |
 | `aesthezy forget --id fact:1 --verify` | Hard delete + byte-level verification |
 | `aesthezy verify --forget fact:1` | Re-check a tombstone |
 | `aesthezy review list/approve/reject` | Quarantine review queue |
@@ -165,7 +171,7 @@ index.rebuild(m.conn)
 
 - **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 4096). The client auto-doubles once when `finish_reason=length`, then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
-- **Decision model**: removed in R16. There is no `GEMINI_API_KEY`, `decision_cache`, or `--gemini-key`; `--offline` disables the LLM (retain errors, recall of existing data still works).
+- **Decision model**: R19 uses an LLM judge (defaults to the main LLM; set `decision.model` for a small model). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
 - **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); retry later or switch `llm.model` (e.g. `kilo-auto/free`). A failed LLM call writes nothing.
 - **`retain` fails with `LLM preflight check failed`**: the model did not answer the test request (bad key, wrong model id, 429/5xx, or unreachable endpoint). Fix the endpoint/model, or set `llm.preflight=false` / pass `--no-preflight` to skip the check.
 

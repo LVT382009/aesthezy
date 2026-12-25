@@ -49,6 +49,15 @@ DEFAULTS: dict[str, Any] = {
     "recall.rerank_keep": 5,
     "abstention.tau_dense": 0.31,
     "abstention.tau_rerank": 0.53,
+    "decision.enabled": "auto",
+    "decision.model": "",
+    "decision.base_url": "",
+    "decision.api_key": "",
+    "decision.timeout_s": 30,
+    "decision.max_candidates": 8,
+    "decision.min_confidence": 0.0,
+    "decision.format": "auto",
+    "decision.noul_threshold": 0.5,
     "dedup.max_distance": 0.15,
     "retain.existing_max_facts": 30,
     "retain.existing_max_summaries": 5,
@@ -173,6 +182,59 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
         "timeout_s": float(get_setting(conn, "llm.timeout_s", 90)),
         "max_calls_per_day": int(get_setting(conn, "llm.max_calls_per_day", 500)),
         "batch_messages": int(get_setting(conn, "llm.batch_messages", 20)),
+    }
+
+
+def resolve_decision_config(conn, offline: bool | None = None) -> dict[str, Any]:
+    """Resolve the decision model config; empty fields fall back to the main LLM."""
+    offline = is_offline() if offline is None else offline
+    base = resolve_llm_config(conn, offline=offline)
+    file_cfg = load_file_config()
+    file_dec = file_cfg.get("decision") if isinstance(file_cfg.get("decision"), dict) else {}
+
+    enabled_setting = os.environ.get("AESTHEZY_DECISION_ENABLED") or get_setting(conn, "decision.enabled", "auto")
+    if isinstance(enabled_setting, str):
+        decision_enabled = enabled_setting.strip().lower() not in {"0", "false", "no", "off", "disabled"}
+    else:
+        decision_enabled = bool(enabled_setting)
+
+    model = (
+        os.environ.get("AESTHEZY_DECISION_MODEL")
+        or get_setting(conn, "decision.model", "")
+        or file_dec.get("model", "")
+        or base["model"]
+    )
+    base_url = (
+        os.environ.get("AESTHEZY_DECISION_BASE_URL")
+        or get_setting(conn, "decision.base_url", "")
+        or file_dec.get("base_url", "")
+        or base["base_url"]
+    )
+    api_key = (
+        os.environ.get("AESTHEZY_DECISION_API_KEY")
+        or file_dec.get("api_key", "")
+        or get_setting(conn, "decision.api_key", "")
+        or base["api_key"]
+    )
+    api_key = "".join(ch for ch in str(api_key) if ch.isprintable()).strip()
+    configured = bool(str(base_url).strip() and str(model).strip())
+    return {
+        "base_url": str(base_url).strip().rstrip("/"),
+        "model": str(model).strip(),
+        "api_key": str(api_key).strip(),
+        "configured": configured,
+        "enabled": bool(configured and decision_enabled and not offline and base["enabled"]),
+        "offline": offline,
+        "temperature": 0.0,
+        "max_output_tokens": 1200,
+        "max_input_tokens": 6000,
+        "timeout_s": float(get_setting(conn, "decision.timeout_s", 30)),
+        "max_calls_per_day": int(get_setting(conn, "llm.max_calls_per_day", 500)),
+        "batch_messages": 20,
+        "max_candidates": int(get_setting(conn, "decision.max_candidates", 8)),
+        "min_confidence": float(get_setting(conn, "decision.min_confidence", 0.0)),
+        "format": str(get_setting(conn, "decision.format", "auto") or "auto").strip().lower(),
+        "noul_threshold": float(get_setting(conn, "decision.noul_threshold", 0.5)),
     }
 
 

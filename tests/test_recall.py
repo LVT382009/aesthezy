@@ -206,6 +206,103 @@ def test_parse_time_hint():
     assert parse_time_hint("What is my favorite color?", now=now) is None
 
 
+def test_recall_decision_model_filters_candidates(conn, fake_embedder, fake_llm, monkeypatch):
+    fake_llm.override = {
+        "summary": "The user loves green.",
+        "category": "preferences",
+        "facts": [{"text": "The user loves green.", "subject": "user", "predicate": "loves", "object": "green", "network": "opinion", "confidence": 0.9}],
+        "entities": [],
+    }
+    r1 = _retain(conn, "I love green.", fake_embedder, fake_llm)
+    fake_llm.override = {
+        "summary": "The user loves pizza.",
+        "category": "preferences",
+        "facts": [{"text": "The user loves pizza.", "subject": "user", "predicate": "loves", "object": "pizza", "network": "opinion", "confidence": 0.9}],
+        "entities": [],
+    }
+    r2 = _retain(conn, "I love pizza.", fake_embedder, fake_llm)
+    green_id = r1["fact_ids"][0]
+    pizza_id = r2["fact_ids"][0]
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "decisions": {
+                f"fact:{green_id}": {"relevant": True, "confidence": 0.9, "reason": "answers color"},
+                f"fact:{pizza_id}": {"relevant": False, "confidence": 0.9, "reason": "food, not color"},
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(conn, "what's my favourite color?", embedder=fake_embedder, reranker=None, decision_client=object())
+    assert res["abstain"] is False
+    texts = " ".join(it["text"] for it in res["items"]).lower()
+    assert "green" in texts
+    assert "pizza" not in texts
+    assert res["decision"]["used"] is True
+    assert res["decision"]["model"] == "small-judge"
+
+
+def test_recall_decision_model_accepts_below_threshold(conn, fake_embedder, fake_llm, monkeypatch):
+    fake_llm.override = {
+        "summary": "The user hates vegetable.",
+        "category": "preferences",
+        "facts": [{"text": "The user hates vegetable.", "subject": "user", "predicate": "hates", "object": "vegetable", "network": "opinion", "confidence": 0.9}],
+        "entities": [],
+    }
+    r = _retain(conn, "I hate vegetable.", fake_embedder, fake_llm)
+    fid = r["fact_ids"][0]
+    config.set_setting(conn, "abstention.tau_dense", 0.99)
+    conn.commit()
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "decisions": {f"fact:{fid}": {"relevant": True, "confidence": 0.95, "reason": "answers what user hates"}},
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(conn, "i hate what?", embedder=fake_embedder, reranker=None, decision_client=object())
+    assert res["abstain"] is False
+    assert any("hates vegetable" in it["text"].lower() for it in res["items"])
+
+
+def test_recall_decision_model_rejects_all(conn, fake_embedder, fake_llm, monkeypatch):
+    _retain(conn, "I prefer dark mode.", fake_embedder, fake_llm)
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "decisions": {
+                f"{it['type']}:{it['id']}": {"relevant": False, "confidence": 0.9, "reason": "not relevant"}
+                for it in candidates
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(conn, "quantum entanglement on Mars", embedder=fake_embedder, reranker=None, decision_client=object())
+    assert res["abstain"] is True
+    assert res["reason"] == "decision model rejected all candidates"
+    assert res["decision"]["used"] is True
+
+
+def test_recall_decision_model_falls_back_on_error(conn, fake_embedder, fake_llm, monkeypatch):
+    _retain(conn, "I prefer dark mode.", fake_embedder, fake_llm)
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        raise RuntimeError("judge unavailable")
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(conn, "dark mode", embedder=fake_embedder, reranker=None, decision_client=object())
+    assert res["abstain"] is False
+    assert res["items"]
+    assert res["decision"]["used"] is False
+    assert "judge unavailable" in res["decision"]["error"]
+
+
 def test_recall_time_hint_filters(conn, fake_embedder, fake_llm):
     _retain(conn, [{"text": "I deployed Aesthezy on 2026-03-15.", "ts": "2026-03-15"}], fake_embedder, fake_llm)
     _retain(conn, [{"text": "I deployed Aesthezy on 2026-07-20.", "ts": "2026-07-20"}], fake_embedder, fake_llm)

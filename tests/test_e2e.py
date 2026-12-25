@@ -15,6 +15,7 @@ def _env(monkeypatch, mock_server, tmp_path):
     monkeypatch.setenv("AESTHEZY_LLM_BASE_URL", mock_server.base_url)
     monkeypatch.setenv("AESTHEZY_LLM_MODEL", "mock-model")
     monkeypatch.setenv("AESTHEZY_LLM_API_KEY", "k")
+    monkeypatch.setenv("AESTHEZY_DECISION_ENABLED", "0")
     monkeypatch.setattr("aesthezy.config.load_file_config", lambda: {})
 
 
@@ -67,6 +68,7 @@ def test_cli_end_to_end(tmp_path, mock_server):
             "AESTHEZY_LLM_BASE_URL": mock_server.base_url,
             "AESTHEZY_LLM_MODEL": "mock-model",
             "AESTHEZY_LLM_API_KEY": "k",
+            "AESTHEZY_DECISION_ENABLED": "0",
             "AESTHEZY_DISABLE_RERANKER": "1",
             "AESTHEZY_BLINK_DIR": str(models.model_dir("blink")),
             "PYTHONIOENCODING": "utf-8",

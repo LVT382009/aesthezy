@@ -107,6 +107,73 @@ class LLMClient:
             raise LLMError("LLM ping returned non-object JSON")
         return res
 
+    def chat_json_raw(self, user_content: str, use_cache: bool = True) -> dict[str, Any]:
+        """Send one raw user message (for specialized decision models) and parse JSON."""
+        if not self.cfg.get("configured"):
+            raise LLMError(
+                "LLM provider is not configured. Set llm.base_url + llm.model (+ llm.api_key) "
+                "in ~/.aesthezy/config.json or env AESTHEZY_LLM_BASE_URL / AESTHEZY_LLM_MODEL / AESTHEZY_LLM_API_KEY."
+            )
+        if not self.cfg.get("enabled"):
+            raise LLMError("LLM provider is disabled (offline mode or llm.enabled=false).")
+        if self._calls_today() >= int(self.cfg.get("max_calls_per_day", 500)):
+            raise LLMError(
+                f"daily LLM call limit reached (llm.max_calls_per_day={self.cfg.get('max_calls_per_day')})"
+            )
+        cache_key = sha256_text(f"{self.model}|raw|{user_content}")
+        if use_cache:
+            row = self.conn.execute("SELECT output FROM llm_cache WHERE key = ?", (cache_key,)).fetchone()
+            if row is not None:
+                try:
+                    return json.loads(row[0])
+                except ValueError:
+                    pass
+        started = time.time()
+        body = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": user_content}],
+            "temperature": float(self.cfg.get("temperature", 0.0)),
+        }
+        try:
+            data = self._post(body)
+            choice = data["choices"][0]
+            content = choice["message"].get("content") or ""
+            if not content.strip():
+                raise LLMError(f"LLM returned empty content (finish_reason={choice.get('finish_reason')})")
+            parsed = _extract_json(content)
+            self.conn.execute(
+                "INSERT OR REPLACE INTO llm_cache(key, model, prompt_hash, input_hash, output, created_at) VALUES (?,?,?,?,?,?)",
+                (
+                    cache_key,
+                    self.model,
+                    sha256_text("raw"),
+                    sha256_text(user_content),
+                    json.dumps(parsed, ensure_ascii=False),
+                    db.now_ts(),
+                ),
+            )
+            db.audit(
+                self.conn,
+                "llm_call",
+                actor="llm",
+                target_type="model",
+                target_id=self.model,
+                detail={"ok": True, "ms": int((time.time() - started) * 1000), "raw": True},
+            )
+            return parsed
+        except Exception as exc:  # noqa: BLE001
+            db.audit(
+                self.conn,
+                "llm_call",
+                actor="llm",
+                target_type="model",
+                target_id=self.model,
+                detail={"ok": False, "ms": int((time.time() - started) * 1000), "raw": True, "error": str(exc)[:300]},
+            )
+            if isinstance(exc, LLMError):
+                raise
+            raise LLMError(f"LLM call failed: {exc}") from exc
+
     def chat_json(self, system: str, user: str, use_cache: bool = True) -> dict[str, Any]:
         if not self.cfg.get("configured"):
             raise LLMError(

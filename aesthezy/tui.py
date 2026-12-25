@@ -91,6 +91,20 @@ def _save_llm_config(base_url: str, model: str, api_key: str) -> None:
     config.save_file_config(cfg)
 
 
+def _load_decision_model() -> str:
+    cfg = config.load_file_config()
+    dec = cfg.get("decision") if isinstance(cfg.get("decision"), dict) else {}
+    return os.environ.get("AESTHEZY_DECISION_MODEL") or str(dec.get("model") or "")
+
+
+def _save_decision_model(model: str) -> None:
+    cfg = config.load_file_config()
+    dec = cfg.get("decision") if isinstance(cfg.get("decision"), dict) else {}
+    dec["model"] = model.strip()
+    cfg["decision"] = dec
+    config.save_file_config(cfg)
+
+
 def _llm_configured_for(path: Path) -> bool:
     try:
         conn = db.connect(path)
@@ -390,6 +404,8 @@ class MainScreen(Screen):
                         yield Input(id="set_base_url")
                         yield Label("Model", classes="field_label")
                         yield Input(id="set_model")
+                        yield Label("Decision model (tùy chọn — để trống dùng LLM chính)", classes="field_label")
+                        yield Input(id="set_decision_model", placeholder="vd: model nhỏ trên cùng endpoint")
                         yield Label("API key", classes="field_label")
                         yield Input(password=True, id="set_api_key", placeholder="để trống để giữ key hiện tại")
                         with Horizontal(classes="form_row"):
@@ -540,6 +556,7 @@ class MainScreen(Screen):
         cfg = config.resolve_llm_config(self.conn, offline=self.offline)
         self.query_one("#set_base_url", Input).value = str(cfg.get("base_url") or "")
         self.query_one("#set_model", Input).value = str(cfg.get("model") or "")
+        self.query_one("#set_decision_model", Input).value = _load_decision_model()
         self.query_one("#set_api_key", Input).value = ""
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
         self.query_one("#set_db_info", Static).update(
@@ -785,11 +802,13 @@ class MainScreen(Screen):
         base = self.query_one("#set_base_url", Input).value.strip()
         model = self.query_one("#set_model", Input).value.strip()
         key = self.query_one("#set_api_key", Input).value.strip()
+        decision_model = self.query_one("#set_decision_model", Input).value.strip()
         if not base or not model:
             self._set_status("#set_status", "Cần nhập Base URL và Model.", "#f0c674")
             return
         try:
             _save_llm_config(base, model, key)
+            _save_decision_model(decision_model)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
             self._load_settings()

@@ -124,6 +124,7 @@ def cmd_recall(args: argparse.Namespace) -> int:
             use_rerank=not args.no_rerank,
             token_budget=args.token_budget,
             offline=args.offline or None,
+            use_decision=False if args.no_decision else None,
         )
         _emit(res, args.human, res.get("text") or f"[abstain] {res.get('reason')}")
         return 0
@@ -351,6 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--as-of", default=None)
     s.add_argument("--no-core", action="store_true")
     s.add_argument("--no-rerank", action="store_true")
+    s.add_argument("--no-decision", action="store_true", help="skip the decision model (threshold-only abstention)")
     s.add_argument("--include-quarantined", action="store_true")
     s.add_argument("--token-budget", type=int, default=None)
     s.set_defaults(func=cmd_recall)

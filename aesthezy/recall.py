@@ -10,7 +10,7 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
-from . import config, db, index, trust
+from . import config, db, decide, index, trust
 from .embed import get_embedder, get_reranker
 from .packet import build_packet, make_citation
 from .util import estimate_tokens
@@ -166,6 +166,18 @@ def _row_to_item(conn: sqlite3.Connection, kind: str, row: sqlite3.Row, score: f
     return item
 
 
+def _decision_meta(info: dict[str, Any] | None, used: bool, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+    if not isinstance(info, dict):
+        return {"used": False}
+    return {
+        "used": bool(used),
+        "model": info.get("model"),
+        "decisions": info.get("decisions"),
+        "error": info.get("error"),
+        "kept_ids": [f"{it['type']}:{it['id']}" for it in evidence] if used else [],
+    }
+
+
 def recall(
     conn: sqlite3.Connection,
     query: str,
@@ -181,6 +193,8 @@ def recall(
     offline: bool | None = None,
     embedder: Any = None,
     reranker: Any = "auto",
+    decision_client: Any = None,
+    use_decision: bool | None = None,
 ) -> dict[str, Any]:
     query = (query or "").strip()
     if not query:
@@ -373,10 +387,45 @@ def recall(
     else:
         evidence = kept[:k]
 
-    # Abstention gate (2 tiers).
+    # Decision model: yes/no relevance judge over retrieved candidates.
+    decision_cfg = config.resolve_decision_config(conn, offline=offline)
+    decision_enabled = bool(decision_cfg.get("enabled")) if use_decision is None else bool(use_decision)
+    if decision_client is not None:
+        decision_enabled = True
+    decision_info: dict[str, Any] | None = None
+    decision_used = False
+    if decision_enabled and kept:
+        max_candidates = int(decision_cfg.get("max_candidates", 8) or 8)
+        decision_pool = pool[:max_candidates] if reranked else kept[:max_candidates]
+        try:
+            decision_info = decide.decide_candidates(
+                conn,
+                query,
+                decision_pool,
+                client=decision_client,
+                cfg=decision_cfg,
+                offline=offline,
+            )
+            decisions = decision_info.get("decisions") if isinstance(decision_info, dict) else None
+            if decision_info.get("used") and isinstance(decisions, dict) and decisions:
+                relevant = [
+                    it
+                    for it in decision_pool
+                    if decisions.get(f"{it['type']}:{it['id']}", {}).get("relevant") is True
+                ]
+                evidence = relevant[: max(1, k)]
+                decision_used = True
+        except Exception as exc:  # noqa: BLE001
+            decision_info = {"used": False, "error": str(exc)[:300]}
+
+    # Abstention gate (2 tiers; decision model overrides thresholds when used).
     abstain = False
     reason = None
-    if not evidence:
+    if decision_used:
+        if not evidence:
+            abstain = True
+            reason = "decision model rejected all candidates"
+    elif not evidence:
         abstain = True
         reason = "no matching memory"
     else:
@@ -394,7 +443,10 @@ def recall(
             reason = f"top score {top_score:.3f} below threshold {tau:.2f}"
 
     if abstain:
-        return build_packet(query, [], abstain=True, reason=reason, token_budget=budget, categories=categories)
+        packet = build_packet(query, [], abstain=True, reason=reason, token_budget=budget, categories=categories)
+        if decision_info is not None:
+            packet["decision"] = _decision_meta(decision_info, decision_used, evidence)
+        return packet
 
     core_items: list[dict[str, Any]] = []
     if use_core:
@@ -431,7 +483,10 @@ def recall(
                 (now, item["id"]),
             )
 
-    return build_packet(query, packed, abstain=False, token_budget=budget, categories=categories)
+    packet = build_packet(query, packed, abstain=False, token_budget=budget, categories=categories)
+    if decision_info is not None:
+        packet["decision"] = _decision_meta(decision_info, decision_used, evidence)
+    return packet
 
 
 def pin(conn: sqlite3.Connection, fact_id: int, pinned: bool = True) -> dict[str, Any]:
