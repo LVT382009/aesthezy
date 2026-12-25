@@ -817,6 +817,8 @@ README.md
 | P2 | CLI safety/UX: forget no confirm/dry-run; ingest stop on first error; no config/reindex/undo; default DB cwd | `--dry-run`/`--yes`; continue-on-error; `aesthezy config`; `aesthezy reindex`; `aesthezy undo` | Batch 2–3 |
 | P2 | Benchmark/test gaps: synthetic dev set, no answer-level eval, no long conversation/LongMemEval/LoCoMo, no CI/git | Thêm test cho các bug trên; benchmark LongMemEval/LoCoMo subset; git repo + CI | Batch 3 |
 
+**Cập nhật R20–R22 (2026-12-25):** đã xử lý các mục P0/P1/P2 trong bảng: dedupe payload + unique source theo session/actor; ingest continue-on-error; forget dry-run/query không abstain; update/merge review queue + confidence threshold + undo journal; timezone config + `as_of` summaries; FTS trigger `AFTER UPDATE OF text`; doctor exit code + reserved deep_tier; cleanup prune audit/cache/tombstones/revisions/pending; CLI config/reindex/undo; CI GitHub Actions; benchmark oracle subset 10 câu (20 câu đang chạy). Còn lại: privacy/encryption (cần owner quyết định), recall quality/benchmark lớn hơn, scale/USearch benchmark.
+
 ### 13.4 Thứ tự triển khai
 
 - **Batch 1 (làm ngay):** ✅ xong 2026-12-25 — §13.1 extractive compression + quote grounding; §13.2 embedding negation guard; reranker abstention calibration; bỏ importance scoring; sửa `valid_from` invalid → null; test + live smoke.
