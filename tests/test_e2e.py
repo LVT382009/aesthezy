@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from aesthezy import Memory, models
+from aesthezy import Memory, cli, models
 
 
 def _env(monkeypatch, mock_server, tmp_path):
@@ -113,3 +113,23 @@ def test_cli_end_to_end(tmp_path, mock_server):
     r = _run_cli(["--db", dbp, "audit", "--limit", "5"], env, tmp_path)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["count"] > 0
+
+
+def test_cli_config_and_reindex(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("aesthezy.config.load_file_config", lambda: {})
+    dbp = tmp_path / "cli.db"
+    assert cli.main(["--db", str(dbp), "init", "--no-input"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--db", str(dbp), "config", "set", "llm.max_output_tokens", "20000"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"key": "llm.max_output_tokens", "value": 20000}
+    assert cli.main(["--db", str(dbp), "config", "get", "llm.max_output_tokens"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"key": "llm.max_output_tokens", "value": 20000}
+    assert cli.main(["--db", str(dbp), "config", "list"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["llm.max_output_tokens"] == 20000
+    assert cli.main(["--db", str(dbp), "reindex"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "facts" in out and "summaries" in out

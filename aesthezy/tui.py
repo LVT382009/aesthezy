@@ -29,7 +29,7 @@ from textual.widgets import (
     TextArea,
 )
 
-from . import Memory, config, db, doctor
+from . import Memory, config, db, doctor, index
 from .forget import forget as forget_memory
 from .llm import LLMClient
 from .recall import recall
@@ -63,7 +63,13 @@ def _resolve_key(input_key: str) -> str:
     return str(llm.get("api_key") or "").strip()
 
 
-def _llm_cfg(base_url: str, model: str, api_key: str, stream: bool = True) -> dict[str, Any]:
+def _llm_cfg(
+    base_url: str,
+    model: str,
+    api_key: str,
+    stream: bool = True,
+    max_output_tokens: int = 16384,
+) -> dict[str, Any]:
     base = base_url.strip().rstrip("/")
     model = model.strip()
     return {
@@ -74,7 +80,7 @@ def _llm_cfg(base_url: str, model: str, api_key: str, stream: bool = True) -> di
         "enabled": bool(base and model),
         "offline": False,
         "temperature": 0.0,
-        "max_output_tokens": 16384,
+        "max_output_tokens": max_output_tokens,
         "max_input_tokens": 6000,
         "stream": stream,
         "thinking": "auto",
@@ -158,6 +164,16 @@ def _worker_ping(cfg: dict[str, Any]) -> dict[str, Any]:
     conn = db.init_db(":memory:")
     try:
         return LLMClient(conn, cfg=cfg).ping()
+    finally:
+        conn.close()
+
+
+def _worker_reindex(db_path: Path) -> dict[str, Any]:
+    conn = db.connect(db_path)
+    try:
+        res = index.rebuild(conn)
+        conn.commit()
+        return res
     finally:
         conn.close()
 
@@ -423,6 +439,8 @@ class MainScreen(Screen):
                             yield Label("Preflight ping", classes="switch_label")
                             yield Switch(value=True, id="set_stream")
                             yield Label("Streaming (SSE)", classes="switch_label")
+                            yield Label("Max output tokens", classes="field_label")
+                            yield Input(id="set_max_output_tokens", value="16384")
                         yield Static("Decision model — Respan Span-01 Lite (Pollinations)", classes="section_heading")
                         yield Static(
                             "Model cố định: respan/span-01-lite · Base URL: https://gen.pollinations.ai/v1 · chỉ cần API key.",
@@ -438,6 +456,7 @@ class MainScreen(Screen):
                             yield Button("Lưu cài đặt", id="set_save", variant="primary")
                             yield Button("Kiểm tra LLM", id="set_test", variant="default")
                             yield Button("Chạy doctor", id="set_doctor", variant="default")
+                            yield Button("Rebuild index", id="set_reindex", variant="default")
                         yield Static("", id="set_status")
                         yield Markdown("", id="set_doctor_out")
             yield Footer()
@@ -582,6 +601,7 @@ class MainScreen(Screen):
         self.query_one("#set_api_key", Input).value = ""
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
         self.query_one("#set_stream", Switch).value = bool(cfg.get("stream", True))
+        self.query_one("#set_max_output_tokens", Input).value = str(cfg.get("max_output_tokens", 16384))
         dec = _load_decision_config()
         dec_enabled = str(dec.get("enabled", "auto")).strip().lower() not in {"0", "false", "no", "off", "disabled"}
         self.query_one("#set_decision_enabled", Switch).value = dec_enabled
@@ -638,6 +658,8 @@ class MainScreen(Screen):
             await self._test_llm()
         elif bid == "set_doctor":
             await self._run_doctor()
+        elif bid == "set_reindex":
+            await self._reindex()
 
     @on(DataTable.RowSelected, "#mem_table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
@@ -840,11 +862,20 @@ class MainScreen(Screen):
             self._set_status("#set_status", "Cần nhập Base URL và Model.", "#f0c674")
             return
         try:
+            max_output_tokens = int(self.query_one("#set_max_output_tokens", Input).value.strip())
+        except ValueError:
+            self._set_status("#set_status", "Max output tokens phải là số nguyên dương.", "#f0c674")
+            return
+        if max_output_tokens <= 0:
+            self._set_status("#set_status", "Max output tokens phải là số nguyên dương.", "#f0c674")
+            return
+        try:
             _save_llm_config(base, model, key)
             _save_decision_config(decision_enabled, decision_key)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
                 config.set_setting(self.conn, "llm.stream", bool(self.query_one("#set_stream", Switch).value))
+                config.set_setting(self.conn, "llm.max_output_tokens", max_output_tokens)
             self._load_settings()
             self._refresh_all()
             self._set_status("#set_status", "Đã lưu cài đặt.", "#3fb950")
@@ -865,7 +896,19 @@ class MainScreen(Screen):
         button.disabled = True
         self._set_status("#set_status", "Đang kiểm tra kết nối LLM…", "#58a6ff")
         try:
-            cfg = _llm_cfg(base, model, _resolve_key(key), stream=bool(self.query_one("#set_stream", Switch).value))
+            try:
+                max_output_tokens = int(self.query_one("#set_max_output_tokens", Input).value.strip())
+            except ValueError:
+                max_output_tokens = 16384
+            if max_output_tokens <= 0:
+                max_output_tokens = 16384
+            cfg = _llm_cfg(
+                base,
+                model,
+                _resolve_key(key),
+                stream=bool(self.query_one("#set_stream", Switch).value),
+                max_output_tokens=max_output_tokens,
+            )
             res = await asyncio.to_thread(_worker_ping, cfg)
             self._set_status("#set_status", f"Kết nối OK — model trả lời: {str(res)[:120]}", "#3fb950")
         except Exception as exc:
@@ -889,6 +932,26 @@ class MainScreen(Screen):
             self._set_status("#set_status", "Doctor xong." if res.get("ok") else "Doctor có lỗi.", "#3fb950" if res.get("ok") else "#f85149")
         except Exception as exc:
             self._set_status("#set_status", f"Lỗi doctor: {exc}", "#f85149")
+        finally:
+            self._busy = False
+            button.disabled = False
+
+    async def _reindex(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        button = self.query_one("#set_reindex", Button)
+        button.disabled = True
+        self._set_status("#set_status", "Đang rebuild vector index…", "#58a6ff")
+        try:
+            res = await asyncio.to_thread(_worker_reindex, self.db_path)
+            self._set_status(
+                "#set_status",
+                f"Đã rebuild index: {res.get('facts', 0)} facts, {res.get('summaries', 0)} summaries.",
+                "#3fb950",
+            )
+        except Exception as exc:
+            self._set_status("#set_status", f"Lỗi rebuild index: {exc}", "#f85149")
         finally:
             self._busy = False
             button.disabled = False

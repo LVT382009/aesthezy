@@ -322,6 +322,10 @@ def _supersede_summaries_for_fact(
         return []
     obj_re = re.compile(r"(?<!\w)" + re.escape(old_obj) + r"(?!\w)") if len(old_obj) >= 3 else None
     superseded: list[int] = []
+    new_summary = conn.execute(
+        "SELECT valid_from FROM summaries WHERE id=?", (new_summary_id,)
+    ).fetchone()
+    valid_to = int(new_summary["valid_from"]) if new_summary and new_summary["valid_from"] is not None else now
     rows = conn.execute(
         "SELECT id, text, trust FROM summaries WHERE bank_id=? AND status='active' AND id != ?",
         (bank_id, new_summary_id),
@@ -335,7 +339,7 @@ def _supersede_summaries_for_fact(
             continue
         conn.execute(
             "UPDATE summaries SET status='superseded', superseded_by=?, valid_to=?, updated_at=? WHERE id=?",
-            (new_summary_id, now, now, int(s["id"])),
+            (new_summary_id, valid_to, now, int(s["id"])),
         )
         db.audit(
             conn,

@@ -137,17 +137,27 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
             screen.query_one("#set_base_url", Input).focus()
             await pilot.pause()
             screen.query_one("#set_model", Input).value = "mock-model-2"
+            screen.query_one("#set_max_output_tokens", Input).value = "20000"
             screen.query_one("#set_decision_enabled", Switch).value = True
             screen.query_one("#set_decision_api_key", Input).value = "sk-decision-test"
             await pilot.click("#set_save")
             await pilot.pause()
             assert "Đã lưu cài đặt" in str(screen.query_one("#set_status", Static).render())
+            assert screen.conn.execute(
+                "SELECT value FROM settings WHERE key='llm.max_output_tokens'"
+            ).fetchone()[0] == "20000"
             saved = json.loads((tmp_path / "home" / "config.json").read_text(encoding="utf-8"))
             assert saved["llm"]["model"] == "mock-model-2"
             assert saved["decision"]["model"] == "respan/span-01-lite"
             assert saved["decision"]["base_url"] == "https://gen.pollinations.ai/v1"
             assert saved["decision"]["api_key"] == "sk-decision-test"
             assert saved["decision"]["enabled"] == "auto"
+
+            await pilot.click("#set_reindex")
+            await _wait_for(
+                pilot,
+                lambda: "Đã rebuild index" in str(screen.query_one("#set_status", Static).render()),
+            )
 
             if screen.memory is not None:
                 screen.memory.close()

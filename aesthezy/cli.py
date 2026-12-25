@@ -303,6 +303,68 @@ def cmd_audit(args: argparse.Namespace) -> int:
         conn.close()
 
 
+def cmd_config(args: argparse.Namespace) -> int:
+    conn, _ = _open(args)
+    try:
+        action = args.action
+        if action == "list":
+            out: dict[str, Any] = {}
+            for row in conn.execute("SELECT key, value FROM settings ORDER BY key"):
+                try:
+                    out[row["key"]] = json.loads(row["value"])
+                except (TypeError, ValueError):
+                    out[row["key"]] = row["value"]
+            _emit(out, args.human, json.dumps(out, ensure_ascii=False, indent=2))
+            return 0
+        key = args.key
+        if not key:
+            return _fail("config requires a key")
+        if action == "get":
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            if row is None:
+                if key not in config.DEFAULTS:
+                    return _fail(f"unknown setting: {key}")
+                value = config.DEFAULTS[key]
+            else:
+                try:
+                    value = json.loads(row["value"])
+                except (TypeError, ValueError):
+                    value = row["value"]
+            out = {"key": key, "value": value}
+            _emit(out, args.human, f"{key} = {value}")
+            return 0
+        if action == "set":
+            if args.value is None:
+                return _fail("config set requires a value")
+            raw = args.value
+            try:
+                value = json.loads(raw)
+            except ValueError:
+                value = raw
+            config.set_setting(conn, key, value)
+            conn.commit()
+            out = {"key": key, "value": value}
+            _emit(out, args.human, f"{key} = {value}")
+            return 0
+        return _fail(f"unknown config action: {action}")
+    except Exception as exc:
+        return _fail(str(exc))
+    finally:
+        conn.close()
+
+
+def cmd_reindex(args: argparse.Namespace) -> int:
+    conn, _ = _open(args)
+    try:
+        res = index.rebuild(conn, model_id=args.model)
+        _emit(res, args.human, json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        return _fail(str(exc))
+    finally:
+        conn.close()
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     path = db.db_path_from_arg(args.db)
     res = doctor.run_doctor(path, ping=args.ping, offline=args.offline or None)
@@ -410,6 +472,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", type=int, default=50)
     s.add_argument("--action", dest="action_filter", default=None)
     s.set_defaults(func=cmd_audit)
+
+    s = sub.add_parser("config", help="read or update settings")
+    s.add_argument("action", choices=["list", "get", "set"])
+    s.add_argument("key", nargs="?")
+    s.add_argument("value", nargs="?")
+    s.set_defaults(func=cmd_config)
+
+    s = sub.add_parser("reindex", help="rebuild the vector index from embeddings")
+    s.add_argument("--model", default=None, help="embedding model id (default: all)")
+    s.set_defaults(func=cmd_reindex)
 
     s = sub.add_parser("doctor", help="environment / model / LLM checks")
     s.add_argument("--ping", action="store_true")
