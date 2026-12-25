@@ -122,6 +122,38 @@ def test_review_merge_keeps_old_text_until_approved(conn, fake_embedder, fake_ll
     assert "Aesthezy" in conn.execute("SELECT text FROM facts WHERE id=?", (new_fid,)).fetchone()[0]
 
 
+def test_cli_review_pending(tmp_path, monkeypatch, capsys, fake_embedder, fake_llm):
+    import json
+
+    from aesthezy import cli
+
+    monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("aesthezy.config.load_file_config", lambda: {})
+    dbp = tmp_path / "review.db"
+    assert cli.main(["--db", str(dbp), "init", "--no-input"]) == 0
+    capsys.readouterr()
+    conn = db.connect(dbp)
+    config.set_setting(conn, "retain.review_updates", True)
+    conn.commit()
+    old_fid, _ = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Saigon.",
+        [_fact("User lives in Saigon.", op="update", target_id=f"fact:{old_fid}", obj="Saigon")],
+    )
+    res = retain(conn, [{"text": "I moved to Saigon."}], embedder=fake_embedder, llm=fake_llm)
+    new_fid = res["fact_ids"][0]
+    conn.close()
+    assert cli.main(["--db", str(dbp), "review", "list"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert any(i["type"] == "fact" and i["id"] == new_fid and i.get("pending_review") == "review_updates" for i in out["items"])
+    assert cli.main(["--db", str(dbp), "review", "approve", "fact", str(new_fid)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "active"
+    conn = db.connect(dbp)
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "superseded"
+    conn.close()
+
+
 def test_doctor_reports_pending_reviews_and_timezone(tmp_path, monkeypatch, fake_embedder, fake_llm):
     monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
     monkeypatch.setattr("aesthezy.config.load_file_config", lambda: {})
