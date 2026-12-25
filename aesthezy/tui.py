@@ -41,7 +41,11 @@ def _file_llm() -> tuple[dict[str, Any], dict[str, Any]]:
     return cfg, dict(llm)
 
 
-def _prefill_llm() -> tuple[str, str, bool]:
+def _detect_provider(base_url: str) -> str:
+    return "capy" if "api.capy.ai" in base_url.lower() else "openai"
+
+
+def _prefill_llm() -> tuple[str, str, bool, str]:
     _, llm = _file_llm()
     base = os.environ.get("AESTHEZY_LLM_BASE_URL") or str(llm.get("base_url") or "")
     model = os.environ.get("AESTHEZY_LLM_MODEL") or str(llm.get("model") or "")
@@ -49,7 +53,12 @@ def _prefill_llm() -> tuple[str, str, bool]:
         os.environ.get("AESTHEZY_LLM_API_KEY")
         or str(llm.get("api_key") or "").strip()
     )
-    return base, model, has_key
+    project_id = (
+        os.environ.get("AESTHEZY_CAPY_PROJECT_ID")
+        or os.environ.get("CAPY_PROJECT_ID")
+        or str(llm.get("capy_project_id") or "")
+    )
+    return base, model, has_key, project_id
 
 
 def _resolve_key(input_key: str) -> str:
@@ -62,10 +71,12 @@ def _resolve_key(input_key: str) -> str:
     return str(llm.get("api_key") or "").strip()
 
 
-def _llm_cfg(base_url: str, model: str, api_key: str) -> dict[str, Any]:
+def _llm_cfg(base_url: str, model: str, api_key: str, project_id: str = "") -> dict[str, Any]:
     base = base_url.strip().rstrip("/")
     model = model.strip()
+    provider = _detect_provider(base)
     return {
+        "provider": provider,
         "base_url": base,
         "model": model,
         "api_key": api_key,
@@ -78,13 +89,27 @@ def _llm_cfg(base_url: str, model: str, api_key: str) -> dict[str, Any]:
         "timeout_s": 90,
         "max_calls_per_day": 500,
         "batch_messages": 20,
+        "capy_project_id": project_id.strip(),
+        "capy_reasoning_mode": "none",
+        "capy_timeout_s": 180,
+        "capy_poll_initial_s": 1.0,
+        "capy_poll_max_s": 10.0,
+        "capy_ping_thread": False,
     }
 
 
-def _save_llm_config(base_url: str, model: str, api_key: str) -> None:
+def _save_llm_config(base_url: str, model: str, api_key: str, project_id: str = "") -> None:
     cfg, llm = _file_llm()
-    llm["base_url"] = base_url.strip().rstrip("/")
+    base = base_url.strip().rstrip("/")
+    provider = _detect_provider(base)
+    llm["provider"] = provider
+    llm["base_url"] = base
     llm["model"] = model.strip()
+    llm["capy_project_id"] = project_id.strip()
+    if provider == "capy":
+        llm.setdefault("capy_reasoning_mode", "none")
+        llm.setdefault("capy_timeout_s", 180)
+        llm.setdefault("capy_ping_thread", False)
     if api_key.strip():
         llm["api_key"] = api_key.strip()
     cfg["llm"] = llm
@@ -96,7 +121,11 @@ def _llm_configured_for(path: Path) -> bool:
         conn = db.connect(path)
         try:
             cfg = config.resolve_llm_config(conn, offline=False)
-            return bool(cfg.get("configured"))
+            if not cfg.get("configured"):
+                return False
+            if cfg.get("provider") == "capy" and not cfg.get("capy_project_id"):
+                return False
+            return True
         finally:
             conn.close()
     except Exception:
@@ -173,8 +202,8 @@ class SetupScreen(Screen):
         self._busy = False
 
     def compose(self) -> ComposeResult:
-        base, model, has_key = _prefill_llm()
-        key_placeholder = "đã lưu — để trống để giữ" if has_key else "sk-... (có thể để trống nếu local)"
+        base, model, has_key, project_id = _prefill_llm()
+        key_placeholder = "đã lưu — để trống để giữ" if has_key else "sk-... / capy_... (có thể để trống nếu local)"
         with VerticalScroll(id="setup_scroll"):
             yield Static("AESTHEZY", id="setup_brand")
             yield Static("Trí nhớ local-first trong một tệp SQLite", id="setup_tagline")
@@ -184,12 +213,18 @@ class SetupScreen(Screen):
                 yield Label("Đường dẫn database", classes="field_label")
                 yield Input(value=str(self.db_path), id="setup_db_path", placeholder="aesthezy.db")
                 yield Static("2 · Kết nối LLM (bắt buộc để ghi nhớ)", classes="step_label")
-                yield Label("Base URL (OpenAI-compatible)", classes="field_label")
-                yield Input(value=base, id="setup_base_url", placeholder="https://.../v1")
+                yield Label("Base URL (OpenAI-compatible hoặc Capy API)", classes="field_label")
+                yield Input(value=base, id="setup_base_url", placeholder="https://.../v1 hoặc https://api.capy.ai/api/v1")
                 yield Label("Model", classes="field_label")
-                yield Input(value=model, id="setup_model", placeholder="kilo-auto/free")
+                yield Input(value=model, id="setup_model", placeholder="kilo-auto/free hoặc particle/particle-1")
                 yield Label("API key", classes="field_label")
                 yield Input(password=True, id="setup_api_key", placeholder=key_placeholder)
+                yield Label("Project ID (Capy — bắt buộc nếu dùng Capy API)", classes="field_label")
+                yield Input(value=project_id, id="setup_project_id", placeholder="project id trên capy.ai")
+                yield Static(
+                    "Capy: base URL chứa api.capy.ai sẽ tự dùng Capy mode; cần Project ID. Model free: particle/particle-1.",
+                    classes="hint",
+                )
                 yield Static("3 · Sẵn sàng", classes="step_label")
                 yield Static(
                     "Aesthezy sẽ tạo DB nếu chưa có, lưu cấu hình vào ~/.aesthezy/config.json và mở bảng điều khiển.",
@@ -201,12 +236,13 @@ class SetupScreen(Screen):
                 yield Static("", id="setup_status")
             yield Static("Ctrl+Q để thoát", classes="footer_hint")
 
-    def _values(self) -> tuple[str, str, str, str]:
+    def _values(self) -> tuple[str, str, str, str, str]:
         return (
             self.query_one("#setup_db_path", Input).value.strip(),
             self.query_one("#setup_base_url", Input).value.strip(),
             self.query_one("#setup_model", Input).value.strip(),
             self.query_one("#setup_api_key", Input).value.strip(),
+            self.query_one("#setup_project_id", Input).value.strip(),
         )
 
     def _status(self, text: str, color: str = "#9aa7b4") -> None:
@@ -216,16 +252,19 @@ class SetupScreen(Screen):
     async def _test(self) -> None:
         if self._busy:
             return
-        db_path, base, model, key = self._values()
+        db_path, base, model, key, project_id = self._values()
         if not base or not model:
             self._status("Cần nhập Base URL và Model.", "#f0c674")
+            return
+        if _detect_provider(base) == "capy" and not project_id:
+            self._status("Cần nhập Project ID cho Capy API.", "#f0c674")
             return
         self._busy = True
         button = self.query_one("#setup_test", Button)
         button.disabled = True
         self._status("Đang kiểm tra kết nối LLM…", "#58a6ff")
         try:
-            cfg = _llm_cfg(base, model, _resolve_key(key))
+            cfg = _llm_cfg(base, model, _resolve_key(key), project_id)
             res = await asyncio.to_thread(_worker_ping, cfg)
             self._status(f"Kết nối OK — model trả lời: {str(res)[:120]}", "#3fb950")
         except Exception as exc:
@@ -238,12 +277,15 @@ class SetupScreen(Screen):
     async def _start(self) -> None:
         if self._busy:
             return
-        db_path, base, model, key = self._values()
+        db_path, base, model, key, project_id = self._values()
         if not db_path:
             self._status("Cần nhập đường dẫn database.", "#f0c674")
             return
         if not base or not model:
             self._status("Cần nhập Base URL và Model để ghi nhớ.", "#f0c674")
+            return
+        if _detect_provider(base) == "capy" and not project_id:
+            self._status("Cần nhập Project ID cho Capy API.", "#f0c674")
             return
         self._busy = True
         for bid in ("#setup_test", "#setup_start"):
@@ -255,7 +297,7 @@ class SetupScreen(Screen):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 conn = db.init_db(p)
                 conn.close()
-                _save_llm_config(base, model, key)
+                _save_llm_config(base, model, key, project_id)
                 return p
 
             path = await asyncio.to_thread(work)
@@ -392,6 +434,8 @@ class MainScreen(Screen):
                         yield Input(id="set_model")
                         yield Label("API key", classes="field_label")
                         yield Input(password=True, id="set_api_key", placeholder="để trống để giữ key hiện tại")
+                        yield Label("Project ID (Capy — bắt buộc nếu dùng Capy API)", classes="field_label")
+                        yield Input(id="set_project_id", placeholder="project id trên capy.ai")
                         with Horizontal(classes="form_row"):
                             yield Switch(value=True, id="set_preflight")
                             yield Label("Preflight ping trước khi retain", classes="switch_label")
@@ -541,10 +585,14 @@ class MainScreen(Screen):
         self.query_one("#set_base_url", Input).value = str(cfg.get("base_url") or "")
         self.query_one("#set_model", Input).value = str(cfg.get("model") or "")
         self.query_one("#set_api_key", Input).value = ""
+        self.query_one("#set_project_id", Input).value = str(cfg.get("capy_project_id") or "")
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
+        provider = str(cfg.get("provider") or "openai")
         self.query_one("#set_db_info", Static).update(
             f"[#9aa7b4]Database:[/] [#e6edf3]{escape(str(self.db_path))}[/]  "
-            f"[#9aa7b4]· LLM key:[/] [#e6edf3]{'đã đặt' if cfg.get('api_key') else 'chưa đặt'}[/]"
+            f"[#9aa7b4]· Provider:[/] [#e6edf3]{escape(provider)}[/]  "
+            f"[#9aa7b4]· LLM key:[/] [#e6edf3]{'đã đặt' if cfg.get('api_key') else 'chưa đặt'}[/]  "
+            f"[#9aa7b4]· Project ID:[/] [#e6edf3]{'đã đặt' if cfg.get('capy_project_id') else 'chưa đặt'}[/]"
         )
 
     @on(Button.Pressed)
@@ -785,11 +833,15 @@ class MainScreen(Screen):
         base = self.query_one("#set_base_url", Input).value.strip()
         model = self.query_one("#set_model", Input).value.strip()
         key = self.query_one("#set_api_key", Input).value.strip()
+        project_id = self.query_one("#set_project_id", Input).value.strip()
         if not base or not model:
             self._set_status("#set_status", "Cần nhập Base URL và Model.", "#f0c674")
             return
+        if _detect_provider(base) == "capy" and not project_id:
+            self._set_status("#set_status", "Cần nhập Project ID cho Capy API.", "#f0c674")
+            return
         try:
-            _save_llm_config(base, model, key)
+            _save_llm_config(base, model, key, project_id)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
             self._load_settings()
@@ -804,15 +856,19 @@ class MainScreen(Screen):
         base = self.query_one("#set_base_url", Input).value.strip()
         model = self.query_one("#set_model", Input).value.strip()
         key = self.query_one("#set_api_key", Input).value.strip()
+        project_id = self.query_one("#set_project_id", Input).value.strip()
         if not base or not model:
             self._set_status("#set_status", "Cần nhập Base URL và Model.", "#f0c674")
+            return
+        if _detect_provider(base) == "capy" and not project_id:
+            self._set_status("#set_status", "Cần nhập Project ID cho Capy API.", "#f0c674")
             return
         self._busy = True
         button = self.query_one("#set_test", Button)
         button.disabled = True
         self._set_status("#set_status", "Đang kiểm tra kết nối LLM…", "#58a6ff")
         try:
-            cfg = _llm_cfg(base, model, _resolve_key(key))
+            cfg = _llm_cfg(base, model, _resolve_key(key), project_id)
             res = await asyncio.to_thread(_worker_ping, cfg)
             self._set_status("#set_status", f"Kết nối OK — model trả lời: {str(res)[:120]}", "#3fb950")
         except Exception as exc:

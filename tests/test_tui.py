@@ -148,6 +148,38 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
     asyncio.run(run())
 
 
+def test_tui_setup_capy_auto_detect(tmp_path, monkeypatch, capy_server):
+    monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AESTHEZY_LLM_BASE_URL", capy_server.base_url)
+    monkeypatch.setenv("AESTHEZY_LLM_MODEL", "particle/particle-1")
+    monkeypatch.setenv("AESTHEZY_LLM_API_KEY", "capy_test_key")
+    monkeypatch.setenv("CAPY_PROJECT_ID", "proj_test")
+    monkeypatch.setattr("aesthezy.tui._detect_provider", lambda base: "capy")
+    db_path = tmp_path / "capy.db"
+    app = AesthezyApp(db_path, force_setup=True)
+
+    async def run() -> None:
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.pause()
+            assert isinstance(app.screen, SetupScreen)
+            assert app.screen.query_one("#setup_project_id", Input).value == "proj_test"
+            await pilot.click("#setup_test")
+            await _wait_for(
+                pilot,
+                lambda: "Kết nối OK" in str(app.screen.query_one("#setup_status", Static).render()),
+            )
+            await pilot.click("#setup_start")
+            await _wait_for(pilot, lambda: isinstance(app.screen, MainScreen))
+            await pilot.pause()
+            saved = json.loads((tmp_path / "home" / "config.json").read_text(encoding="utf-8"))
+            assert saved["llm"]["provider"] == "capy"
+            assert saved["llm"]["capy_project_id"] == "proj_test"
+            if app.screen.memory is not None:
+                app.screen.memory.close()
+
+    asyncio.run(run())
+
+
 def test_cli_no_args_launches_tui(tmp_path, monkeypatch):
     called = {}
 

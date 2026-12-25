@@ -1,6 +1,6 @@
 # Aesthezy v0.1 — Kế hoạch build (brainstorming → design → implementation plan)
 
-> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — code trong `aesthezy/`, test trong `tests/` (**128 test pass**), dev set trong `scripts/eval_devset.py`. Plan giữ làm tài liệu thiết kế. · Owner: Van tam Le
+> Trạng thái: **ĐÃ BUILD v0.1.0 (2026-12-25)** — code trong `aesthezy/`, test trong `tests/` (**142 test pass**), dev set trong `scripts/eval_devset.py`. Plan giữ làm tài liệu thiết kế. · Owner: Van tam Le
 > Skill dùng: **brainstorming** (claude-skills-library) — hiểu ý → khoá hiểu → thiết kế → decision log → plan.
 > Liên quan: `PLAN.md` (thiết kế v1 đầy đủ), `reports/embed-sweep-synthesis.md`, `reports/reranker-decision-synthesis.md`.
 > Review phản biện đầy đủ (điểm yếu cấu trúc + lựa chọn tốt hơn + sửa API context7): **§12**.
@@ -887,4 +887,21 @@ README.md
 - **Cài freebuff-cli:** `uv tool install -e D:\Github` để có lệnh `aesthezy` trên PATH + skill `~/.agents/skills/aesthezy/SKILL.md` hướng dẫn freebuff dùng `aesthezy` / `aesthezy tui` / retain / recall / forget.
 
 **Kết quả:** **128 test pass**; TUI headless smoke OK; screenshot đã kiểm tra; commit + push lên `LVT382009/aesthezy`.
+
+### 13.8 R18 — Capy LLM adapter (2026-12-25)
+
+**Yêu cầu:** Aesthezy dùng được Capy API làm LLM provider. Capy không có `/chat/completions` (HTTP 404 `capy/RouteNotFound`); phải dùng Threads API (`POST /threads`, `GET /threads/{id}`, `GET /threads/{id}/messages`, `GET /models`).
+
+**Đã build:**
+- `aesthezy/config.py`: `llm.provider` (`openai` mặc định | `capy`; tự nhận Capy khi base URL chứa `api.capy.ai`), `llm.capy_project_id` / `CAPY_PROJECT_ID`, `llm.capy_reasoning_mode` (mặc định `none`), `llm.capy_timeout_s` (180), `llm.capy_poll_initial_s` (1.0), `llm.capy_poll_max_s` (10.0), `llm.capy_ping_thread` (false).
+- `aesthezy/llm.py`: `LLMClient.provider`; Capy mode `_capy_complete`: tạo thread với `requestId` (uuid4, idempotent) + `projectId` + `model: {modelId, reasoningMode}` + message bọc system/user kèm chỉ dẫn JSON-only/no tools/no files/no PRs; poll `GET /threads/{id}` backoff 1→10s đến `idle` (dừng `failed`/`archived`, timeout rõ); page `GET /threads/{id}/messages` bằng `after=cursor` lấy text assistant cuối; extract JSON qua `_extract_json` và cùng validation/cache/audit như OpenAI. Lỗi HTTP/timeout/no-JSON → `LLMError`; retain không ghi gì. `ping()` Capy chỉ `GET /models` kiểm tra model tồn tại + billing/free (không tạo thread/cost); `capy_ping_thread=true` mới test thread thật. `provider="openai"` giữ nguyên.
+- `aesthezy/doctor.py`: báo `provider`, `base_url`, `capy_project_id_set`, `capy_reasoning_mode`, `capy_model` (present/free/billing); cảnh báo thiếu projectId hoặc model không free.
+- `aesthezy/tui.py`: Setup + Settings thêm field **Project ID (Capy)**; base URL chứa `api.capy.ai` tự chọn Capy mode; test connection dùng `GET /models`; lưu `provider` + `capy_project_id` vào config; `_llm_configured_for` yêu cầu projectId khi Capy.
+- `tests/conftest.py`: `MockCapyServer` + fixture `capy_server` (models, create, poll working→idle, messages pagination, failed, timeout, 401/404, create retry).
+- `tests/test_llm.py`: 14 test Capy (ping present/missing, thiếu projectId/key, create→poll→messages→cache, pagination, failed, timeout, HTTP 401/404, retry cùng requestId, no JSON, retain failure không ghi DB, config default/autodetect, CLI init provider, doctor báo provider/model). `tests/test_tui.py`: test TUI setup Capy auto-detect + Project ID.
+- Docs: README mục **LLM providers** + troubleshooting; PLAN.md decision log #28; PLAN-v0.1 §13.8.
+
+**Giới hạn:** mỗi retain = 1 thread mới (agent run trên server Capy), chậm hơn chat endpoint; model không free tốn Capy credits (`particle/particle-1` là model free); Capy có thể log prompt nên redaction vẫn chạy trước; `requestId` giúp retry create an toàn; chọn 1 thread/retain (không reuse thread) vì retain cần JSON sạch, thread dài dễ nhiễu ngữ cảnh và khó audit — có thể thêm reuse per bank sau.
+
+**Kết quả:** **142 test pass**; `provider="openai"` vẫn pass toàn bộ test cũ.
 

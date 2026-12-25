@@ -28,6 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "reranker.model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
     "reranker.enabled": True,
     "llm.enabled": "auto",
+    "llm.provider": "openai",
     "llm.base_url": "",
     "llm.model": "",
     "llm.temperature": 0.0,
@@ -37,6 +38,12 @@ DEFAULTS: dict[str, Any] = {
     "llm.max_calls_per_day": 500,
     "llm.batch_messages": 20,
     "llm.preflight": True,
+    "llm.capy_project_id": "",
+    "llm.capy_reasoning_mode": "none",
+    "llm.capy_timeout_s": 180,
+    "llm.capy_poll_initial_s": 1.0,
+    "llm.capy_poll_max_s": 10.0,
+    "llm.capy_ping_thread": False,
     "memory.categories": json.dumps(DEFAULT_CATEGORIES),
     "recall.rrf_dense_weight": 0.8,
     "recall.rrf_k": 10,
@@ -141,6 +148,7 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
         or file_llm.get("base_url", "")
         or ""
     )
+    base_url = str(base_url).strip().rstrip("/")
     model = (
         os.environ.get("AESTHEZY_LLM_MODEL")
         or get_setting(conn, "llm.model", "")
@@ -159,9 +167,42 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
         enabled = enabled_setting.strip().lower() not in {"0", "false", "no", "off", "disabled"}
     else:
         enabled = bool(enabled_setting)
-    configured = bool(str(base_url).strip() and str(model).strip())
+    explicit_provider = os.environ.get("AESTHEZY_LLM_PROVIDER") or file_llm.get("provider")
+    db_provider = get_setting(conn, "llm.provider", "openai")
+    provider = str(explicit_provider or db_provider or "openai").strip().lower()
+    if provider not in {"openai", "capy"}:
+        provider = "openai"
+    if not explicit_provider and "api.capy.ai" in base_url.lower() and provider == "openai":
+        provider = "capy"
+    capy_project_id = (
+        os.environ.get("AESTHEZY_CAPY_PROJECT_ID")
+        or os.environ.get("CAPY_PROJECT_ID")
+        or get_setting(conn, "llm.capy_project_id", "")
+        or file_llm.get("capy_project_id", "")
+        or ""
+    )
+    capy_reasoning_mode = (
+        os.environ.get("AESTHEZY_CAPY_REASONING_MODE")
+        or get_setting(conn, "llm.capy_reasoning_mode", "none")
+        or file_llm.get("capy_reasoning_mode", "none")
+        or "none"
+    )
+    capy_reasoning_mode = str(capy_reasoning_mode).strip().lower()
+    if capy_reasoning_mode not in {"none", "low", "medium", "high"}:
+        capy_reasoning_mode = "none"
+    capy_ping_thread_raw = (
+        os.environ.get("AESTHEZY_CAPY_PING_THREAD")
+        or get_setting(conn, "llm.capy_ping_thread", False)
+        or file_llm.get("capy_ping_thread", False)
+    )
+    if isinstance(capy_ping_thread_raw, str):
+        capy_ping_thread = capy_ping_thread_raw.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        capy_ping_thread = bool(capy_ping_thread_raw)
+    configured = bool(base_url and str(model).strip())
     return {
-        "base_url": str(base_url).strip().rstrip("/"),
+        "provider": provider,
+        "base_url": base_url,
         "model": str(model).strip(),
         "api_key": str(api_key).strip(),
         "configured": configured,
@@ -173,6 +214,12 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
         "timeout_s": float(get_setting(conn, "llm.timeout_s", 90)),
         "max_calls_per_day": int(get_setting(conn, "llm.max_calls_per_day", 500)),
         "batch_messages": int(get_setting(conn, "llm.batch_messages", 20)),
+        "capy_project_id": str(capy_project_id).strip(),
+        "capy_reasoning_mode": capy_reasoning_mode,
+        "capy_timeout_s": float(get_setting(conn, "llm.capy_timeout_s", 180)),
+        "capy_poll_initial_s": float(get_setting(conn, "llm.capy_poll_initial_s", 1.0)),
+        "capy_poll_max_s": float(get_setting(conn, "llm.capy_poll_max_s", 10.0)),
+        "capy_ping_thread": capy_ping_thread,
     }
 
 
