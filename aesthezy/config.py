@@ -21,7 +21,7 @@ DEFAULT_CATEGORIES = [
 ]
 
 DEFAULTS: dict[str, Any] = {
-    "schema_version": "3",
+    "schema_version": "4",
     "timezone": "UTC",
     "vector.backend": "sqlite-vec",
     "embedding.fast.model": "minishlab/blink-multilingual-64M-int8",
@@ -63,6 +63,8 @@ DEFAULTS: dict[str, Any] = {
     "dedup.max_distance": 0.15,
     "retain.existing_max_facts": 30,
     "retain.existing_max_summaries": 5,
+    "retain.review_updates": False,
+    "retain.update_min_confidence": 0.0,
     "redact.email": True,
     "redact.phone": False,
 }

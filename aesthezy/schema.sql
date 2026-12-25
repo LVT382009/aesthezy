@@ -249,6 +249,24 @@ CREATE TABLE IF NOT EXISTS fact_revisions (
 );
 CREATE INDEX IF NOT EXISTS idx_fact_revisions_fact ON fact_revisions(fact_id);
 
+-- Pending review queue for trusted update/merge ops (opt-in via retain.review_updates or low confidence).
+CREATE TABLE IF NOT EXISTS pending_reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bank_id TEXT NOT NULL,
+  fact_id INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE,
+  summary_id INTEGER REFERENCES summaries(id) ON DELETE CASCADE,
+  old_fact_id INTEGER REFERENCES facts(id) ON DELETE SET NULL,
+  fact_trust TEXT NOT NULL DEFAULT 'trusted',
+  summary_trust TEXT NOT NULL DEFAULT 'trusted',
+  reason TEXT NOT NULL DEFAULT 'review_updates',
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected'))
+);
+CREATE INDEX IF NOT EXISTS idx_pending_reviews_fact ON pending_reviews(fact_id);
+CREATE INDEX IF NOT EXISTS idx_pending_reviews_summary ON pending_reviews(summary_id);
+CREATE INDEX IF NOT EXISTS idx_pending_reviews_status ON pending_reviews(bank_id, status);
+
 -- Only used when vector.backend = usearch (optional extra).
 CREATE TABLE IF NOT EXISTS vector_indexes (
   name TEXT PRIMARY KEY,

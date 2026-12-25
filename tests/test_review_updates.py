@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import pytest
+
+from aesthezy import config, trust
+from aesthezy.recall import recall
+from aesthezy.retain import retain
+
+
+def _fact(text: str, *, op: str = "add", target_id=None, confidence: float = 0.9, predicate: str = "lives_in", obj: str = "Hanoi"):
+    item = {
+        "text": text,
+        "subject": "user",
+        "predicate": predicate,
+        "object": obj,
+        "network": "world",
+        "confidence": confidence,
+        "op": op,
+    }
+    if target_id is not None:
+        item["target_id"] = target_id
+    return item
+
+
+def _override(summary: str, facts: list[dict]):
+    return {"summary": summary, "category": "personal", "facts": facts, "entities": []}
+
+
+def _seed_hanoi(conn, fake_embedder, fake_llm):
+    fake_llm.override = _override("User lives in Hanoi.", [_fact("User lives in Hanoi.")])
+    res = retain(conn, [{"text": "I live in Hanoi."}], embedder=fake_embedder, llm=fake_llm)
+    return res["fact_ids"][0], res["summary_id"]
+
+
+def test_review_updates_quarantines_update_until_approved(conn, fake_embedder, fake_llm):
+    config.set_setting(conn, "retain.review_updates", True)
+    conn.commit()
+    old_fid, old_sid = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Saigon.",
+        [_fact("User lives in Saigon.", op="update", target_id=f"fact:{old_fid}", obj="Saigon")],
+    )
+    res = retain(conn, [{"text": "I moved to Saigon."}], embedder=fake_embedder, llm=fake_llm)
+    new_fid = res["fact_ids"][0]
+    new_sid = res["summary_id"]
+    assert res["review_pending_fact_ids"] == [new_fid]
+    assert conn.execute("SELECT status, trust FROM facts WHERE id=?", (old_fid,)).fetchone()[:] == ("active", "trusted")
+    assert conn.execute("SELECT status, trust FROM facts WHERE id=?", (new_fid,)).fetchone()[:] == ("quarantined", "quarantined")
+    assert conn.execute("SELECT status, trust FROM summaries WHERE id=?", (old_sid,)).fetchone()[:] == ("active", "trusted")
+    assert conn.execute("SELECT status, trust FROM summaries WHERE id=?", (new_sid,)).fetchone()[:] == ("quarantined", "quarantined")
+    pending = conn.execute("SELECT * FROM pending_reviews WHERE fact_id=?", (new_fid,)).fetchone()
+    assert pending["status"] == "pending" and pending["old_fact_id"] == old_fid and pending["reason"] == "review_updates"
+    items = trust.review_list(conn)
+    assert any(i["type"] == "fact" and i["id"] == new_fid and i.get("pending_review") == "review_updates" for i in items)
+
+    with conn:
+        out = trust.review_approve(conn, "fact", new_fid)
+    assert out["trust"] == "trusted" and out["status"] == "active"
+    assert conn.execute("SELECT status, trust FROM facts WHERE id=?", (new_fid,)).fetchone()[:] == ("active", "trusted")
+    old = conn.execute("SELECT status, superseded_by, valid_to FROM facts WHERE id=?", (old_fid,)).fetchone()
+    assert old["status"] == "superseded" and old["superseded_by"] == new_fid and old["valid_to"] is not None
+    assert conn.execute("SELECT status FROM summaries WHERE id=?", (old_sid,)).fetchone()[0] == "superseded"
+    assert conn.execute("SELECT status, trust FROM summaries WHERE id=?", (new_sid,)).fetchone()[:] == ("active", "trusted")
+    assert conn.execute("SELECT status FROM pending_reviews WHERE fact_id=?", (new_fid,)).fetchone()[0] == "approved"
+    packet = recall(conn, "User lives in Saigon", embedder=fake_embedder, reranker=None, use_decision=False, abstain_gate=False)
+    texts = " ".join(it["text"] for it in packet["items"])
+    assert "Saigon" in texts and "Hanoi" not in texts
+
+
+def test_review_updates_reject_keeps_old_memory(conn, fake_embedder, fake_llm):
+    config.set_setting(conn, "retain.review_updates", True)
+    conn.commit()
+    old_fid, old_sid = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Saigon.",
+        [_fact("User lives in Saigon.", op="update", target_id=f"fact:{old_fid}", obj="Saigon")],
+    )
+    res = retain(conn, [{"text": "I moved to Saigon."}], embedder=fake_embedder, llm=fake_llm)
+    new_fid = res["fact_ids"][0]
+    new_sid = res["summary_id"]
+    with conn:
+        out = trust.review_reject(conn, "fact", new_fid)
+    assert out["status"] == "retracted"
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (new_fid,)).fetchone()[0] == "retracted"
+    assert conn.execute("SELECT status FROM summaries WHERE id=?", (new_sid,)).fetchone()[0] == "retracted"
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "active"
+    assert conn.execute("SELECT status FROM summaries WHERE id=?", (old_sid,)).fetchone()[0] == "active"
+    assert conn.execute("SELECT status FROM pending_reviews WHERE fact_id=?", (new_fid,)).fetchone()[0] == "rejected"
+
+
+def test_low_confidence_update_goes_to_review(conn, fake_embedder, fake_llm):
+    config.set_setting(conn, "retain.update_min_confidence", 0.95)
+    conn.commit()
+    old_fid, _ = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Saigon.",
+        [_fact("User lives in Saigon.", op="update", target_id=f"fact:{old_fid}", obj="Saigon", confidence=0.5)],
+    )
+    res = retain(conn, [{"text": "Maybe I moved to Saigon."}], embedder=fake_embedder, llm=fake_llm)
+    new_fid = res["fact_ids"][0]
+    assert res["review_pending_fact_ids"] == [new_fid]
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "active"
+    pending = conn.execute("SELECT reason FROM pending_reviews WHERE fact_id=?", (new_fid,)).fetchone()
+    assert pending["reason"] == "low_confidence"
+
+
+def test_review_merge_keeps_old_text_until_approved(conn, fake_embedder, fake_llm):
+    config.set_setting(conn, "retain.review_updates", True)
+    conn.commit()
+    old_fid, _ = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Hanoi and works on Aesthezy.",
+        [_fact("User lives in Hanoi and works on Aesthezy.", op="merge", target_id=f"fact:{old_fid}")],
+    )
+    res = retain(conn, [{"text": "I live in Hanoi and work on Aesthezy."}], embedder=fake_embedder, llm=fake_llm)
+    new_fid = res["fact_ids"][0]
+    assert conn.execute("SELECT text FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "User lives in Hanoi."
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (new_fid,)).fetchone()[0] == "quarantined"
+    with conn:
+        trust.review_approve(conn, "fact", new_fid)
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "superseded"
+    assert "Aesthezy" in conn.execute("SELECT text FROM facts WHERE id=?", (new_fid,)).fetchone()[0]
+
+
+def test_review_approve_summary_promotes_linked_fact(conn, fake_embedder, fake_llm):
+    config.set_setting(conn, "retain.review_updates", True)
+    conn.commit()
+    old_fid, old_sid = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Saigon.",
+        [_fact("User lives in Saigon.", op="update", target_id=f"fact:{old_fid}", obj="Saigon")],
+    )
+    res = retain(conn, [{"text": "I moved to Saigon."}], embedder=fake_embedder, llm=fake_llm)
+    new_fid = res["fact_ids"][0]
+    new_sid = res["summary_id"]
+    with conn:
+        trust.review_approve(conn, "summary", new_sid)
+    assert conn.execute("SELECT status, trust FROM facts WHERE id=?", (new_fid,)).fetchone()[:] == ("active", "trusted")
+    assert conn.execute("SELECT status FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "superseded"
+    assert conn.execute("SELECT status FROM summaries WHERE id=?", (old_sid,)).fetchone()[0] == "superseded"
+    assert conn.execute("SELECT status FROM pending_reviews WHERE fact_id=?", (new_fid,)).fetchone()[0] == "approved"

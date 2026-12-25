@@ -455,6 +455,8 @@ def retain(
     dedup_max_distance = float(config.get_setting(conn, "dedup.max_distance", 0.15))
     existing_max_facts = int(config.get_setting(conn, "retain.existing_max_facts", 30))
     existing_max_summaries = int(config.get_setting(conn, "retain.existing_max_summaries", 5))
+    review_updates = bool(config.get_setting(conn, "retain.review_updates", False))
+    update_min_confidence = float(config.get_setting(conn, "retain.update_min_confidence", 0.0))
 
     prepared: list[dict[str, Any]] = []
     for m in messages:
@@ -518,6 +520,7 @@ def retain(
     merged_fact_ids: list[int] = []
     superseded_fact_ids: list[int] = []
     skipped_fact_ids: list[int] = []
+    review_pending_fact_ids: list[int] = []
     source_ids_all: list[int] = []
     before_state = undo.snapshot_bank(conn, bank_id)
     retain_op_id: int | None = None
@@ -560,7 +563,18 @@ def retain(
             summary_trust = group_trust
             summary_status = "active"
             inj = trust.scan_injection(summary_text)
+            review_group = group_trust == "trusted" and any(
+                (f.get("op") in ("update", "merge"))
+                and (
+                    review_updates
+                    or (update_min_confidence > 0 and float(f.get("confidence", 0) or 0) < update_min_confidence)
+                )
+                for f in result.get("facts", [])
+            )
             if inj:
+                summary_trust = "quarantined"
+                summary_status = "quarantined"
+            elif review_group:
                 summary_trust = "quarantined"
                 summary_status = "quarantined"
             cur = conn.execute(
@@ -613,6 +627,7 @@ def retain(
                 eid = _resolve_entity(conn, bank_id, ent["name"], now)
                 resolved_entities.append((eid, ent["name"]))
             any_entity_linked = False
+            group_pending_count = 0
             for fact in result["facts"]:
                 ftext = fact["text"]
                 fhash = sha256_text(ftext)
@@ -712,6 +727,28 @@ def retain(
                     if " ".join(ftext.lower().split()) == " ".join(str(target_row["text"]).lower().split()):
                         op = "skip"
 
+                review_pending = False
+                review_op: str | None = None
+                review_target = None
+                review_reason: str | None = None
+                if f_trust == "trusted" and op in ("update", "merge") and target_row is not None:
+                    conf = float(fact.get("confidence", 0) or 0)
+                    if review_updates:
+                        review_pending = True
+                        review_reason = "review_updates"
+                    elif update_min_confidence > 0 and conf < update_min_confidence:
+                        review_pending = True
+                        review_reason = "low_confidence"
+                if review_pending:
+                    review_op = op
+                    review_target = target_row
+                    f_trust = "quarantined"
+                    f_status = "quarantined"
+                    op = "add"
+                    target_ref = None
+                    target_row = None
+                    target_id_int = None
+
                 if op == "merge" and target_row is not None:
                     if f_trust != "trusted" and target_row["trust"] == "trusted":
                         db.audit(conn, "llm_op_blocked", actor="llm", target_type="fact", target_id=target_id_int, detail={"op": "merge", "reason": "untrusted_vs_trusted", "new_text_hash": fhash[:16]})
@@ -785,7 +822,7 @@ def retain(
                 fvec = embedder.encode([ftext])[0]
                 nearest = index.search_facts(conn, bank_id, fvec, k=5)
 
-                if op == "add":
+                if op == "add" and not review_pending:
                     # Semantic dedup safety net: cosine distance < threshold AND same slot/object/hash.
                     merged = False
                     for cand_id, dist in nearest:
@@ -905,6 +942,40 @@ def retain(
                 index.store_embedding(conn, "fact", fid, embedder.model_id, fvec, now)
                 index.upsert_fact(conn, fid, bank_id, fvec)
 
+                if review_pending and review_target is not None:
+                    old_id = int(review_target["id"])
+                    _add_edge(conn, bank_id, fid, old_id, "supersedes")
+                    pending_summary_id = None if inj else summary_id
+                    conn.execute(
+                        "INSERT INTO pending_reviews(bank_id, fact_id, summary_id, old_fact_id, fact_trust, "
+                        "summary_trust, reason, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                        (
+                            bank_id,
+                            fid,
+                            pending_summary_id,
+                            old_id,
+                            group_trust,
+                            group_trust,
+                            review_reason or "review_updates",
+                            now,
+                        ),
+                    )
+                    db.audit(
+                        conn,
+                        "review_pending",
+                        actor="system",
+                        target_type="fact",
+                        target_id=fid,
+                        detail={
+                            "op": review_op,
+                            "old_fact_id": old_id,
+                            "summary_id": pending_summary_id,
+                            "reason": review_reason,
+                        },
+                    )
+                    review_pending_fact_ids.append(fid)
+                    group_pending_count += 1
+
                 update_outcome = None
                 if pending_update_target is not None:
                     update_outcome = _apply_supersede(
@@ -936,7 +1007,7 @@ def retain(
                     )
 
                 # Apply contradiction policy by trust (add path, or update that superseded its target).
-                if op == "add" or update_outcome == "superseded":
+                if not review_pending and (op == "add" or update_outcome == "superseded"):
                     for cand, _rel in contradictions:
                         old_trust = cand["trust"]
                         old_id = int(cand["id"])
@@ -1017,6 +1088,11 @@ def retain(
                     detail={"network": network, "category": fact["category"], "trust": f_trust, "model": llm.model, "op": op},
                 )
 
+            if review_group and group_pending_count == 0 and not inj:
+                conn.execute(
+                    "UPDATE summaries SET trust=?, status='active', updated_at=? WHERE id=?",
+                    (group_trust, now, summary_id),
+                )
             db.audit(
                 conn,
                 "retain",
@@ -1035,6 +1111,7 @@ def retain(
         "merged_fact_ids": merged_fact_ids,
         "superseded_fact_ids": superseded_fact_ids,
         "skipped_fact_ids": skipped_fact_ids,
+        "review_pending_fact_ids": review_pending_fact_ids,
         "sources": source_ids_all,
         "retain_op_id": retain_op_id,
     }

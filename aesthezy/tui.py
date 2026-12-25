@@ -766,6 +766,12 @@ class MainScreen(Screen):
             lines.append(f"- **Sources:** `{row['source_ids']}`")
         else:
             lines.append(f"- **Sources:** `{row['source_ids']}`")
+        pending = self.conn.execute(
+            "SELECT reason, old_fact_id FROM pending_reviews WHERE (fact_id=? OR summary_id=?) AND status='pending' ORDER BY id DESC LIMIT 1",
+            (oid, oid),
+        ).fetchone()
+        if pending is not None:
+            lines.append(f"- **Pending review:** `{pending['reason']}` (old fact: `{pending['old_fact_id']}`)")
         self.query_one("#mem_detail", Markdown).update("\n".join(lines))
         self._set_detail_buttons(data)
 

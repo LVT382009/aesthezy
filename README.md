@@ -2,13 +2,13 @@
 
 Local-first, single-file agent memory. LLM-summarized, categorized, provenance-tracked, and truly forgettable.
 
-> Status: v0.1.0 — core memory (retain / recall / trust / forget / undo) in one SQLite file, plus a guided TUI. R19: decision model restored as an LLM yes/no judge (supports Respan TypeSafe `noul` models). LLM calls support SSE streaming with a TUI toggle; schema v3 migrates existing DBs automatically.
+> Status: v0.1.0 — core memory (retain / recall / trust / forget / undo) in one SQLite file, plus a guided TUI. R19: decision model restored as an LLM yes/no judge (supports Respan TypeSafe `noul` models). LLM calls support SSE streaming with a TUI toggle; schema v4 migrates existing DBs automatically.
 
 ## What it does
 
 - **Retain** — messages are redacted (secrets/PII masked), then an OpenAI-compatible LLM sees the relevant existing memories and **compresses by deletion, not rewriting**: it returns verbatim `quotes` spans from the conversation (filler/greetings/process chatter deleted; names, numbers, dates, deadlines, commitments, negations, exceptions, and identifiers kept character-for-character), a category, structured facts (each with a verbatim `quote`), entities, and an op per fact (`add` / `update` / `merge` / `skip`). Quotes are validated **in memory** against the redacted source: the summary is the kept spans joined with `" … "` (≤200 words), a fact whose quote is not found in the source is dropped, and an invalid quote span is dropped; if no valid quote remains, retain falls back to the legacy `summary` field. Retain applies the ops: duplicates are merged, outdated facts are superseded bi-temporally (old summaries that still state them are superseded too), and new facts go through dedup + contradiction safety nets (embedding similarity never merges/skips across a negation flip). Before calling the LLM, `retain`/`ingest` send a small **preflight ping** to verify the model actually responds; if it fails, nothing is written (disable with `llm.preflight=false` or `--no-preflight`). **Raw/verbatim messages are never stored in the DB**; only the validated summary, facts, and source metadata (hash/time/actor/session/trust). Audit `summarize` records `summary_source` and `quote_stats`.
 - **Recall** — hybrid search over summaries + facts (BM25 + local blink embeddings + time/entity hints + graph 1-hop) → RRF → bounded trust occupancy → core memory (pinned trusted facts) → category boost → mMARCO reranker → **decision model** (LLM yes/no judge over the top candidates; keeps only `relevant=true`, overrides the score threshold when it answers) → abstention gate (fallback calibrated thresholds: `tau_rerank=0.53`, `tau_dense=0.31`) → 6k token budget → cited evidence packet (`instruction_authority: none`).
-- **Trust** — trusted / untrusted / quarantined levels, provenance non-amplification (`trust = min(sources)`), injection scanner + quarantine + review queue, bi-temporal supersede (never delete on contradiction), audit log.
+- **Trust** — trusted / untrusted / quarantined levels, provenance non-amplification (`trust = min(sources)`), injection scanner + quarantine + review queue, bi-temporal supersede (never delete on contradiction), audit log. Optional **review-before-update** (`retain.review_updates=true`) or low-confidence review (`retain.update_min_confidence`) quarantines trusted `update`/`merge` results as a pending review instead of replacing the old memory; approving the pending fact/summary applies the supersede, rejecting retracts the new rows and keeps the old memory.
 - **Forget** — hard-delete cascade + FTS rebuild + `secure_delete` + `wal_checkpoint(TRUNCATE)` + `VACUUM` + tombstones + byte-level verify.
 
 ## Requirements
@@ -88,6 +88,8 @@ Or edit `~/.aesthezy/config.json`:
 
 `timezone` (DB setting, default `UTC`; env `AESTHEZY_TIMEZONE` overrides) controls how naive timestamps are interpreted for retain, `recall --as-of`, and `forget --before/--after`. Set an IANA zone such as `Asia/Ho_Chi_Minh` in TUI **Cài đặt → Timezone** or with `aesthezy config set timezone Asia/Ho_Chi_Minh`. Windows installs pull `tzdata` automatically.
 
+`retain.review_updates=true` routes trusted LLM `update`/`merge` ops through the review queue instead of applying them immediately (the new fact + summary are quarantined with a `pending_reviews` row; the old memory stays active). `retain.update_min_confidence` (default `0.0` = off) sends trusted updates/merges below that confidence to the same queue. Approve with `aesthezy review approve fact:<id>` (or `summary:<id>`) to promote and supersede the old memory; reject to retract the new rows.
+
 ## Models
 
 ```bash
@@ -118,7 +120,7 @@ All commands print JSON by default (agent-friendly); add `--human` for readable 
 | `aesthezy recall "query"` | Hybrid recall → decision model yes/no judge → cited evidence packet (`--no-decision` skips the judge; `--no-abstain` returns top evidence below threshold) |
 | `aesthezy forget --id fact:1 --verify` | Hard delete + byte-level verification (`--dry-run` lists targets without deleting) |
 | `aesthezy verify --forget fact:1` | Re-check a tombstone |
-| `aesthezy review list/approve/reject` | Quarantine review queue |
+| `aesthezy review list/approve/reject` | Quarantine + pending update/merge review queue (approve applies the supersede; reject keeps the old memory) |
 | `aesthezy pin 12` / `unpin 12` | Core memory (pinned trusted facts) |
 | `aesthezy audit` | Audit log |
 | `aesthezy config list/get/set` | Read or update DB settings (e.g. `llm.max_output_tokens`, `llm.stream`) |
@@ -148,13 +150,14 @@ m.forget(fact_id=1, verify=True)
 - Secrets/PII — redacted before the LLM call (`[REDACTED:kind]`).
 - No raw-only mode: without an LLM provider, `retain` errors and writes nothing.
 
-## Schema v3
+## Schema v4
 
+- **Pending review queue (v4):** `pending_reviews` links a quarantined new fact/summary to the old fact it would replace, with desired trust and reason (`review_updates` or `low_confidence`). Approving promotes the new fact/summary and supersedes the old fact + matching summaries; rejecting retracts the new rows and leaves the old memory active.
 - **Undo journal (v3):** `retain_ops` stores one compact diff per retain call; `fact_revisions` keeps the previous text only when a merge rewrites an existing fact. `aesthezy undo` deletes facts/summaries created by the last retain, restores superseded facts/summaries (including pinned state and `valid_to`), restores rewritten merge text + embedding, and removes now-unreferenced sources/entities. `forget` cascades `fact_revisions`; undo never stores raw messages.
 - `sources` uniqueness is per `(bank_id, content_hash, session_id, actor)`, so the same message in different sessions/actors is kept as separate provenance while duplicate messages inside one payload are deduped before the LLM call.
 - FTS triggers fire only on `UPDATE OF text` (recall access counters and pin/trust updates no longer rewrite FTS).
 - Superseded facts and summaries set `valid_to` to the new event time, so `recall --as-of` returns the old memory before the change and excludes it after.
-- Existing databases migrate automatically on connect (`PRAGMA user_version = 3`).
+- Existing databases migrate automatically on connect (`PRAGMA user_version = 4`).
 
 ## Dev set (P4 calibration)
 
@@ -191,6 +194,7 @@ index.rebuild(m.conn)
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
 - **Decision model**: R19 uses the fixed Pollinations `respan/span-01-lite` judge; only its API key is needed (TUI **Cài đặt → Decision model**). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
 - **Timestamps are off by 7 hours**: set `timezone` to `Asia/Ho_Chi_Minh` (`aesthezy config set timezone Asia/Ho_Chi_Minh` or TUI **Cài đặt → Timezone**); naive timestamps in retain, `recall --as-of`, and `forget --before/--after` use that zone. `AESTHEZY_TIMEZONE` overrides it.
+- **An update/merge replaced a trusted memory unexpectedly**: enable `retain.review_updates=true` (or set `retain.update_min_confidence`) so trusted updates/merges wait in `aesthezy review list`; approve to apply, reject to keep the old memory. If it already applied, run `aesthezy undo`.
 - **A retain/update/merge went wrong**: run `aesthezy undo` (or TUI **Lịch sử → Hoàn tác lần ghi cuối**) to reverse the most recent retain call. Undo restores superseded facts/summaries and rewritten merge text; it does not undo `forget` (which is intentionally irreversible).
 - **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); the client retries 429/5xx with backoff (2s → 5s → 10s → 20s → 40s), then fails without writing. Streaming keeps connections open longer and can make provider rate limits more likely; toggle **Streaming (SSE)** off or set `llm.stream=false` if needed. A failed LLM call writes nothing.
 - **`retain` fails with `LLM preflight check failed`**: the model did not answer the test request (bad key, wrong model id, 429/5xx, or unreachable endpoint). Fix the endpoint/model, or set `llm.preflight=false` / pass `--no-preflight` to skip the check.

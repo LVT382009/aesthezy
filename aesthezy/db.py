@@ -13,7 +13,7 @@ from typing import Any
 from . import config
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def now_ts() -> int:
@@ -133,6 +133,20 @@ def migrate(conn: sqlite3.Connection) -> None:
             "source_ids TEXT NOT NULL DEFAULT '[]', trust TEXT, model TEXT, replaced_at INTEGER NOT NULL)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_revisions_fact ON fact_revisions(fact_id)")
+    if version < 4:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS pending_reviews ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, bank_id TEXT NOT NULL, "
+            "fact_id INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE, "
+            "summary_id INTEGER REFERENCES summaries(id) ON DELETE CASCADE, "
+            "old_fact_id INTEGER REFERENCES facts(id) ON DELETE SET NULL, "
+            "fact_trust TEXT NOT NULL DEFAULT 'trusted', summary_trust TEXT NOT NULL DEFAULT 'trusted', "
+            "reason TEXT NOT NULL DEFAULT 'review_updates', created_at INTEGER NOT NULL, resolved_at INTEGER, "
+            "status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')))"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_reviews_fact ON pending_reviews(fact_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_reviews_summary ON pending_reviews(summary_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_reviews_status ON pending_reviews(bank_id, status)")
     if version < SCHEMA_VERSION:
         conn.execute(
             "INSERT INTO settings(key, value) VALUES ('schema_version', ?) "
