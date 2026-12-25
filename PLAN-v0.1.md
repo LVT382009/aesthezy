@@ -893,10 +893,10 @@ README.md
 **Yêu cầu owner:** "tôi nghĩ là chúng ta sẽ cần decision model lại đó, embed sẽ múc mấy cái liên quan lại còn decision model sẽ chọn yes/no xem nó có đúng ko á" + "hoặc chúng ta cần 1 model llm nhỏ" + cung cấp model `respan/span-01-lite` (Pollinations, TypeSafe `noul`).
 
 **Đã build:**
-- `aesthezy/decide.py`: decision model là LLM riêng, cấu hình `decision.enabled` (mặc định `auto`), `decision.model`, `decision.base_url`, `decision.api_key` (rỗng → fallback LLM chính), `decision.max_candidates=8`, `decision.noul_threshold=0.5`, `decision.min_confidence=0.0`, `decision.timeout_s=30`, `decision.format=auto`.
+- `aesthezy/decide.py`: decision model là LLM riêng **cố định** Pollinations `respan/span-01-lite` (`https://gen.pollinations.ai/v1`), chỉ cấu hình `decision.api_key` / `AESTHEZY_DECISION_API_KEY`; `decision.enabled=auto`, `decision.max_candidates=8`, `decision.noul_threshold=0.5`, `decision.min_confidence=0.0`, `decision.timeout_s=30`, `decision.format=auto`.
 - Recall gọi decision model sau rerank, trước abstention: chỉ giữ candidate `relevant=true`; khi judge trả lời thì bỏ qua threshold score; judge lỗi/không khả dụng → fallback threshold cũ. Packet có `decision` metadata (`used`, `model`, `decisions`, `kept_ids`, `error`).
 - Respan TypeSafe (`respan/span-01-lite`, `span-*`) tự động gửi `{state, questions:{id:{type:"noul",instructions}}}` qua `LLMClient.chat_json_raw`; đọc `noul` probability. Model thường dùng prompt JSON yes/no.
-- `LLMClient.chat_json_raw` (raw user message, cache/audit/daily guard); `config.resolve_decision_config`; `doctor` báo decision config; CLI `recall --no-decision`; env `AESTHEZY_DECISION_*`; TUI Settings có field **Decision model**.
+- `LLMClient.chat_json_raw` (raw user message, cache/audit/daily guard); `config.resolve_decision_config`; `doctor` báo decision config; CLI `recall --no-decision`; env `AESTHEZY_DECISION_*`; TUI Settings có section **Decision model** riêng (chỉ hỏi Pollinations API key; LLM section bình thường).
 - Tests: `tests/test_decide.py` (parse yes/no, numeric id, TypeSafe noul, config fallback/override), `tests/test_recall.py` (filter green/pizza, accept below threshold, reject all, fallback on error), TUI settings test. Tổng **137 test pass**.
 - Live test với `respan/span-01-lite`: `i hate what?` → trả `fact:3` + `summary:3` (trước đây abstain 0.413 < 0.53); `what's my favourite color?` → chỉ green, reject pizza; `quantum entanglement on Mars` → abstain `decision model rejected all candidates`.
 

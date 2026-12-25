@@ -7,6 +7,9 @@ import stat
 from pathlib import Path
 from typing import Any
 
+DECISION_BASE_URL = "https://gen.pollinations.ai/v1"
+DECISION_MODEL = "respan/span-01-lite"
+
 DEFAULT_CATEGORIES = [
     "coding",
     "preferences",
@@ -50,8 +53,6 @@ DEFAULTS: dict[str, Any] = {
     "abstention.tau_dense": 0.31,
     "abstention.tau_rerank": 0.53,
     "decision.enabled": "auto",
-    "decision.model": "",
-    "decision.base_url": "",
     "decision.api_key": "",
     "decision.timeout_s": 30,
     "decision.max_candidates": 8,
@@ -186,7 +187,7 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
 
 
 def resolve_decision_config(conn, offline: bool | None = None) -> dict[str, Any]:
-    """Resolve the decision model config; empty fields fall back to the main LLM."""
+    """Resolve the fixed Pollinations Respan decision model config (only the API key is configurable)."""
     offline = is_offline() if offline is None else offline
     base = resolve_llm_config(conn, offline=offline)
     file_cfg = load_file_config()
@@ -198,18 +199,6 @@ def resolve_decision_config(conn, offline: bool | None = None) -> dict[str, Any]
     else:
         decision_enabled = bool(enabled_setting)
 
-    model = (
-        os.environ.get("AESTHEZY_DECISION_MODEL")
-        or get_setting(conn, "decision.model", "")
-        or file_dec.get("model", "")
-        or base["model"]
-    )
-    base_url = (
-        os.environ.get("AESTHEZY_DECISION_BASE_URL")
-        or get_setting(conn, "decision.base_url", "")
-        or file_dec.get("base_url", "")
-        or base["base_url"]
-    )
     api_key = (
         os.environ.get("AESTHEZY_DECISION_API_KEY")
         or file_dec.get("api_key", "")
@@ -217,13 +206,13 @@ def resolve_decision_config(conn, offline: bool | None = None) -> dict[str, Any]
         or base["api_key"]
     )
     api_key = "".join(ch for ch in str(api_key) if ch.isprintable()).strip()
-    configured = bool(str(base_url).strip() and str(model).strip())
+    configured = bool(DECISION_BASE_URL and DECISION_MODEL)
     return {
-        "base_url": str(base_url).strip().rstrip("/"),
-        "model": str(model).strip(),
+        "base_url": DECISION_BASE_URL,
+        "model": DECISION_MODEL,
         "api_key": str(api_key).strip(),
         "configured": configured,
-        "enabled": bool(configured and decision_enabled and not offline and base["enabled"]),
+        "enabled": bool(configured and decision_enabled and not offline and bool(api_key)),
         "offline": offline,
         "temperature": 0.0,
         "max_output_tokens": 1200,

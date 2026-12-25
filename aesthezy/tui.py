@@ -91,16 +91,24 @@ def _save_llm_config(base_url: str, model: str, api_key: str) -> None:
     config.save_file_config(cfg)
 
 
-def _load_decision_model() -> str:
+def _load_decision_config() -> dict[str, Any]:
     cfg = config.load_file_config()
-    dec = cfg.get("decision") if isinstance(cfg.get("decision"), dict) else {}
-    return os.environ.get("AESTHEZY_DECISION_MODEL") or str(dec.get("model") or "")
+    return dict(cfg.get("decision")) if isinstance(cfg.get("decision"), dict) else {}
 
 
-def _save_decision_model(model: str) -> None:
+def _decision_key_set(dec: dict[str, Any] | None = None) -> bool:
+    dec = dec if dec is not None else _load_decision_config()
+    return bool(os.environ.get("AESTHEZY_DECISION_API_KEY") or str(dec.get("api_key") or "").strip())
+
+
+def _save_decision_config(enabled: bool, api_key: str) -> None:
     cfg = config.load_file_config()
-    dec = cfg.get("decision") if isinstance(cfg.get("decision"), dict) else {}
-    dec["model"] = model.strip()
+    dec = dict(cfg.get("decision")) if isinstance(cfg.get("decision"), dict) else {}
+    dec["enabled"] = "auto" if enabled else "false"
+    dec["base_url"] = config.DECISION_BASE_URL
+    dec["model"] = config.DECISION_MODEL
+    if api_key.strip():
+        dec["api_key"] = api_key.strip()
     cfg["decision"] = dec
     config.save_file_config(cfg)
 
@@ -400,17 +408,27 @@ class MainScreen(Screen):
                             "Cấu hình LLM lưu vào ~/.aesthezy/config.json; biến môi trường AESTHEZY_LLM_* sẽ ưu tiên hơn.",
                             classes="hint",
                         )
+                        yield Static("LLM", classes="section_heading")
                         yield Label("Base URL", classes="field_label")
                         yield Input(id="set_base_url")
                         yield Label("Model", classes="field_label")
                         yield Input(id="set_model")
-                        yield Label("Decision model (tùy chọn — để trống dùng LLM chính)", classes="field_label")
-                        yield Input(id="set_decision_model", placeholder="vd: model nhỏ trên cùng endpoint")
                         yield Label("API key", classes="field_label")
                         yield Input(password=True, id="set_api_key", placeholder="để trống để giữ key hiện tại")
                         with Horizontal(classes="form_row"):
                             yield Switch(value=True, id="set_preflight")
                             yield Label("Preflight ping trước khi retain", classes="switch_label")
+                        yield Static("Decision model — Respan Span-01 Lite (Pollinations)", classes="section_heading")
+                        yield Static(
+                            "Model cố định: respan/span-01-lite · Base URL: https://gen.pollinations.ai/v1 · chỉ cần API key.",
+                            classes="hint",
+                        )
+                        with Horizontal(classes="form_row"):
+                            yield Switch(value=True, id="set_decision_enabled")
+                            yield Label("Bật decision model (yes/no judge ở recall)", classes="switch_label")
+                        yield Label("Pollinations API key (để trống để giữ key hiện tại)", classes="field_label")
+                        yield Input(password=True, id="set_decision_api_key", placeholder="sk-...")
+                        yield Static("", id="set_decision_info", classes="hint")
                         with Horizontal(classes="button_row"):
                             yield Button("Lưu cài đặt", id="set_save", variant="primary")
                             yield Button("Kiểm tra LLM", id="set_test", variant="default")
@@ -556,9 +574,17 @@ class MainScreen(Screen):
         cfg = config.resolve_llm_config(self.conn, offline=self.offline)
         self.query_one("#set_base_url", Input).value = str(cfg.get("base_url") or "")
         self.query_one("#set_model", Input).value = str(cfg.get("model") or "")
-        self.query_one("#set_decision_model", Input).value = _load_decision_model()
         self.query_one("#set_api_key", Input).value = ""
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
+        dec = _load_decision_config()
+        dec_enabled = str(dec.get("enabled", "auto")).strip().lower() not in {"0", "false", "no", "off", "disabled"}
+        self.query_one("#set_decision_enabled", Switch).value = dec_enabled
+        self.query_one("#set_decision_api_key", Input).value = ""
+        self.query_one("#set_decision_info", Static).update(
+            f"[#9aa7b4]Model:[/] [#e6edf3]{escape(config.DECISION_MODEL)}[/]  "
+            f"[#9aa7b4]· Base URL:[/] [#e6edf3]{escape(config.DECISION_BASE_URL)}[/]  "
+            f"[#9aa7b4]· API key:[/] [#e6edf3]{'đã đặt' if _decision_key_set(dec) else 'chưa đặt'}[/]"
+        )
         self.query_one("#set_db_info", Static).update(
             f"[#9aa7b4]Database:[/] [#e6edf3]{escape(str(self.db_path))}[/]  "
             f"[#9aa7b4]· LLM key:[/] [#e6edf3]{'đã đặt' if cfg.get('api_key') else 'chưa đặt'}[/]"
@@ -802,13 +828,14 @@ class MainScreen(Screen):
         base = self.query_one("#set_base_url", Input).value.strip()
         model = self.query_one("#set_model", Input).value.strip()
         key = self.query_one("#set_api_key", Input).value.strip()
-        decision_model = self.query_one("#set_decision_model", Input).value.strip()
+        decision_enabled = bool(self.query_one("#set_decision_enabled", Switch).value)
+        decision_key = self.query_one("#set_decision_api_key", Input).value.strip()
         if not base or not model:
             self._set_status("#set_status", "Cần nhập Base URL và Model.", "#f0c674")
             return
         try:
             _save_llm_config(base, model, key)
-            _save_decision_model(decision_model)
+            _save_decision_config(decision_enabled, decision_key)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
             self._load_settings()

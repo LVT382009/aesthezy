@@ -4,7 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from textual.widgets import DataTable, Input, Markdown, Static, TabbedContent, TextArea
+from textual.widgets import DataTable, Input, Markdown, Static, Switch, TabbedContent, TextArea
 
 from aesthezy import cli, config, db
 from aesthezy.tui import AesthezyApp, ConfirmScreen, MainScreen, SetupScreen
@@ -137,13 +137,17 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
             screen.query_one("#set_base_url", Input).focus()
             await pilot.pause()
             screen.query_one("#set_model", Input).value = "mock-model-2"
-            screen.query_one("#set_decision_model", Input).value = "small-judge"
+            screen.query_one("#set_decision_enabled", Switch).value = True
+            screen.query_one("#set_decision_api_key", Input).value = "sk-decision-test"
             await pilot.click("#set_save")
             await pilot.pause()
             assert "Đã lưu cài đặt" in str(screen.query_one("#set_status", Static).render())
             saved = json.loads((tmp_path / "home" / "config.json").read_text(encoding="utf-8"))
             assert saved["llm"]["model"] == "mock-model-2"
-            assert saved["decision"]["model"] == "small-judge"
+            assert saved["decision"]["model"] == "respan/span-01-lite"
+            assert saved["decision"]["base_url"] == "https://gen.pollinations.ai/v1"
+            assert saved["decision"]["api_key"] == "sk-decision-test"
+            assert saved["decision"]["enabled"] == "auto"
 
             if screen.memory is not None:
                 screen.memory.close()

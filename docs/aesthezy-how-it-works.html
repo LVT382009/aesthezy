@@ -2105,7 +2105,7 @@ sup a {
         </li>
         <li>
           <strong>Abstention gate (cổng tự nhận không biết) và token budget.</strong>
-          <p><strong>R19: decision model</strong> (LLM yes/no judge, có thể là model nhỏ riêng qua <code>decision.model</code>) nhận query + top candidate sau rerank và chấm <code>relevant</code> true/false cho từng candidate; chỉ giữ candidate được yes và bỏ qua threshold khi judge trả lời. Nếu judge tắt/lỗi/không có → fallback threshold: điểm cao nhất sau rerank &lt; τ (hoặc dense &lt; τ khi không rerank) thì không đủ chắc. Không chắc → <code>{abstain: true, reason}</code> để agent nói “tôi không nhớ”. Nếu đủ chắc: xếp hạng rồi cắt theo trần 6.000 token (đơn vị chữ mà LLM đọc; chỉnh được 4k–8k); mỗi item có citation <code>[summary_id | fact_id | session_id | ts | speaker | trust | category]</code> và header <code>instruction_authority: none</code>.</p>
+          <p><strong>R19: decision model</strong> (LLM yes/no judge cố định Pollinations <code>respan/span-01-lite</code>, chỉ cần API key riêng) nhận query + top candidate sau rerank và chấm <code>relevant</code> true/false cho từng candidate; chỉ giữ candidate được yes và bỏ qua threshold khi judge trả lời. Nếu judge tắt/lỗi/không có → fallback threshold: điểm cao nhất sau rerank &lt; τ (hoặc dense &lt; τ khi không rerank) thì không đủ chắc. Không chắc → <code>{abstain: true, reason}</code> để agent nói “tôi không nhớ”. Nếu đủ chắc: xếp hạng rồi cắt theo trần 6.000 token (đơn vị chữ mà LLM đọc; chỉnh được 4k–8k); mỗi item có citation <code>[summary_id | fact_id | session_id | ts | speaker | trust | category]</code> và header <code>instruction_authority: none</code>.</p>
         </li>
       </ol>
       <aside class="note block">
@@ -2489,7 +2489,7 @@ sup a {
       </div>
       <aside class="note block">
         <strong>Chi phí $0 nghĩa là gì?</strong>
-        Hai model local chính nặng khoảng 182 MB, tải một lần rồi chạy offline. LLM lớp 1 có thể là Ollama/llama.cpp trên máy (không cần key) hoặc API gói miễn phí; guard 500 call/ngày cho LLM, không auto-spend. Decision model (R19) là LLM nhỏ tuỳ chọn, có thể trỏ sang endpoint/model riêng; nếu tắt hoặc lỗi thì recall fallback threshold. Dự án dự kiến phát hành theo giấy phép MIT.
+        Hai model local chính nặng khoảng 182 MB, tải một lần rồi chạy offline. LLM lớp 1 có thể là Ollama/llama.cpp trên máy (không cần key) hoặc API gói miễn phí; guard 500 call/ngày cho LLM, không auto-spend. Decision model (R19) cố định Pollinations <code>respan/span-01-lite</code>, chỉ cần API key riêng; nếu tắt hoặc lỗi thì recall fallback threshold. Dự án dự kiến phát hành theo giấy phép MIT.
       </aside>
 
       <h3>Bạn ra lệnh cho thư ký bằng những câu ngắn</h3>

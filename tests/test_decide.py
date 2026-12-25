@@ -149,8 +149,8 @@ def test_resolve_decision_config_falls_back_to_main_llm(conn, monkeypatch):
     config.set_setting(conn, "decision.enabled", "auto")
     conn.commit()
     cfg = config.resolve_decision_config(conn)
-    assert cfg["model"] == "main-model"
-    assert cfg["base_url"] == "https://example.test/v1"
+    assert cfg["model"] == "respan/span-01-lite"
+    assert cfg["base_url"] == "https://gen.pollinations.ai/v1"
     assert cfg["api_key"] == "main-key"
     assert cfg["enabled"] is True
 
@@ -164,6 +164,6 @@ def test_resolve_decision_config_uses_small_model_override(conn, monkeypatch):
     monkeypatch.setenv("AESTHEZY_DECISION_BASE_URL", "https://small.test/v1")
     monkeypatch.setenv("AESTHEZY_DECISION_API_KEY", "small-key")
     cfg = config.resolve_decision_config(conn)
-    assert cfg["model"] == "small-judge"
-    assert cfg["base_url"] == "https://small.test/v1"
+    assert cfg["model"] == "respan/span-01-lite"
+    assert cfg["base_url"] == "https://gen.pollinations.ai/v1"
     assert cfg["api_key"] == "small-key"

@@ -77,9 +77,7 @@ Or edit `~/.aesthezy/config.json`:
   },
   "decision": {
     "enabled": "auto",
-    "base_url": "https://gen.pollinations.ai/v1",
-    "api_key": "sk-...",
-    "model": "respan/span-01-lite"
+    "api_key": "sk-..."
   }
 }
 ```
@@ -99,7 +97,7 @@ Model roles in v0.1 (deliberately narrow):
 - **blink (embedding)** — candidate retrieval only. Cosine similarity is not treated as a semantic-equivalence or contradiction oracle: dedup/merge/skip refuse to merge across a negation flip, and the contradiction loop treats same-object negation flips deterministically.
 - **mMARCO (reranker)** — ranks candidates only. Its top score is a calibrated threshold feature for abstention, not an answerability probability.
 - **LLM** — extractive compression + quote grounding + `add/update/merge/skip` decisions; never the sole authority (quotes are verified against the source, trust/negation/multi-valued guards apply).
-- **Decision model (R19)** — optional LLM yes/no judge used by recall after embedding + rerank. It receives the query and top candidates and returns `relevant` true/false per candidate; recall keeps only `true` and skips the score threshold when the judge answers. Configure it separately with `decision.model` / `decision.base_url` / `decision.api_key` (empty fields fall back to the main LLM), or disable with `decision.enabled=false` / `AESTHEZY_DECISION_ENABLED=0` / `aesthezy recall --no-decision`. Respan TypeSafe models (`respan/span-01-lite`, `span-*`) are auto-detected and called with the native `{state, questions:{id:{type:"noul",instructions}}}` format; other models use a JSON yes/no prompt. If the judge is unavailable or errors, recall falls back to the calibrated thresholds (`tau_rerank=0.53`, `tau_dense=0.31`).
+- **Decision model (R19)** — separate LLM yes/no judge used by recall after embedding + rerank. It receives the query and top candidates and returns `relevant` true/false per candidate; recall keeps only `true` and skips the score threshold when the judge answers. The decision model is **fixed** to Pollinations `respan/span-01-lite` (`https://gen.pollinations.ai/v1`); only its API key is configurable (`decision.api_key` / `AESTHEZY_DECISION_API_KEY`, or the TUI **Decision model** section). Changing the main LLM model/base URL/key does not affect it. Disable with `decision.enabled=false` / `AESTHEZY_DECISION_ENABLED=0` / `aesthezy recall --no-decision`. Respan TypeSafe `noul` format is used automatically (`{state, questions:{id:{type:"noul",instructions}}}`). If the judge is unavailable or errors, recall falls back to the calibrated thresholds (`tau_rerank=0.53`, `tau_dense=0.31`).
 
 ## CLI
 
@@ -171,7 +169,7 @@ index.rebuild(m.conn)
 
 - **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 4096). The client auto-doubles once when `finish_reason=length`, then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
-- **Decision model**: R19 uses an LLM judge (defaults to the main LLM; set `decision.model` for a small model). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
+- **Decision model**: R19 uses the fixed Pollinations `respan/span-01-lite` judge; only its API key is needed (TUI **Cài đặt → Decision model**). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
 - **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); retry later or switch `llm.model` (e.g. `kilo-auto/free`). A failed LLM call writes nothing.
 - **`retain` fails with `LLM preflight check failed`**: the model did not answer the test request (bad key, wrong model id, 429/5xx, or unreachable endpoint). Fix the endpoint/model, or set `llm.preflight=false` / pass `--no-preflight` to skip the check.
 
