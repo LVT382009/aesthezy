@@ -872,6 +872,12 @@ class MainScreen(Screen):
         lines = ["### Bằng chứng", ""]
         for it in res.get("items", []):
             lines.append(f"- `{it.get('citation', '')}` {it.get('text', '')}")
+        decision = res.get("decision") or {}
+        if decision.get("used"):
+            lines.append("")
+            lines.append(
+                f"_Decision model: `{decision.get('model')}` · giữ {len(decision.get('kept_ids', []))} candidate._"
+            )
         lines.append("")
         lines.append("```text")
         lines.append(str(res.get("text") or ""))

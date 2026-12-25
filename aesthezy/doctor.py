@@ -63,6 +63,8 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
             "thinking": llm_cfg.get("thinking", "auto"),
             "max_calls_per_day": llm_cfg["max_calls_per_day"],
         }
+        if bool(config.get_setting(conn, "deep_tier.enabled", False)):
+            out["warnings"].append("deep_tier.enabled is reserved and not wired into recall; using blink only")
         if not llm_cfg["configured"]:
             out["warnings"].append("LLM provider not configured — retain will error (LLM required for retain)")
         elif offline:

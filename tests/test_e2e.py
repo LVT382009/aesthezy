@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from aesthezy import Memory, cli, models
+from aesthezy import Memory, cli, config, db, doctor, models
 
 
 def _env(monkeypatch, mock_server, tmp_path):
@@ -133,3 +133,15 @@ def test_cli_config_and_reindex(tmp_path, monkeypatch, capsys):
     assert cli.main(["--db", str(dbp), "reindex"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert "facts" in out and "summaries" in out
+
+
+def test_doctor_warns_reserved_deep_tier(tmp_path, monkeypatch):
+    monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("aesthezy.config.load_file_config", lambda: {})
+    dbp = tmp_path / "doc.db"
+    conn = db.init_db(dbp)
+    config.set_setting(conn, "deep_tier.enabled", True)
+    conn.commit()
+    conn.close()
+    res = doctor.run_doctor(dbp, ping=False, offline=True)
+    assert any("deep_tier.enabled is reserved" in w for w in res["warnings"])
