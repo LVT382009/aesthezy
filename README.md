@@ -2,7 +2,7 @@
 
 Local-first, single-file agent memory. LLM-summarized, categorized, provenance-tracked, and truly forgettable.
 
-> Status: v0.1.0 — core memory (retain / recall / trust / forget) in one SQLite file, plus a guided TUI. R19: decision model restored as an LLM yes/no judge (supports Respan TypeSafe `noul` models).
+> Status: v0.1.0 — core memory (retain / recall / trust / forget) in one SQLite file, plus a guided TUI. R19: decision model restored as an LLM yes/no judge (supports Respan TypeSafe `noul` models). LLM calls support SSE streaming with a TUI toggle; schema v2 migrates existing DBs automatically.
 
 ## What it does
 
@@ -36,7 +36,7 @@ aesthezy tui --offline   # recall existing memories without an LLM
 
 ![Aesthezy TUI home](docs/tui-home.png)
 
-The TUI has five tabs — **Tổng quan** (overview), **Ghi nhớ** (retain), **Nhớ lại** (recall), **Ký ức** (browse / pin / review / forget), and **Cài đặt** (settings + doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
+The TUI has six tabs — **Tổng quan** (overview), **Ghi nhớ** (retain), **Nhớ lại** (recall), **Ký ức** (browse / pin / review / forget), **Lịch sử** (audit log), and **Cài đặt** (LLM settings, streaming toggle, max output tokens, reindex, doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
 
 ![Aesthezy TUI setup](docs/tui-setup.png)
 
@@ -112,13 +112,15 @@ All commands print JSON by default (agent-friendly); add `--human` for readable 
 | `aesthezy` / `aesthezy tui` | Guided terminal UI (setup wizard + memory workspace) |
 | `aesthezy init` | Create DB + config (asks for LLM base_url/model/key) |
 | `aesthezy retain "text"` | Redact → LLM extractive compression (quotes) + categorize + extract grounded facts → store |
-| `aesthezy ingest file.jsonl` | Batch retain sessions/messages (resumable) |
-| `aesthezy recall "query"` | Hybrid recall → decision model yes/no judge → cited evidence packet (`--no-decision` skips the judge) |
-| `aesthezy forget --id fact:1 --verify` | Hard delete + byte-level verification |
+| `aesthezy ingest file.jsonl` | Batch retain sessions/messages (resumable; `--continue-on-error` keeps going after a failed session) |
+| `aesthezy recall "query"` | Hybrid recall → decision model yes/no judge → cited evidence packet (`--no-decision` skips the judge; `--no-abstain` returns top evidence below threshold) |
+| `aesthezy forget --id fact:1 --verify` | Hard delete + byte-level verification (`--dry-run` lists targets without deleting) |
 | `aesthezy verify --forget fact:1` | Re-check a tombstone |
 | `aesthezy review list/approve/reject` | Quarantine review queue |
 | `aesthezy pin 12` / `unpin 12` | Core memory (pinned trusted facts) |
 | `aesthezy audit` | Audit log |
+| `aesthezy config list/get/set` | Read or update DB settings (e.g. `llm.max_output_tokens`, `llm.stream`) |
+| `aesthezy reindex` | Rebuild the vector index from the `embeddings` table |
 | `aesthezy models list/pull/verify` | Model management |
 | `aesthezy doctor [--ping]` | Environment / model / LLM checks (`--ping` sends a test request to the LLM) |
 
@@ -139,6 +141,13 @@ m.forget(fact_id=1, verify=True)
 - Raw/verbatim messages — never. `sources` keeps only `content_hash`, timestamp, actor, kind, session, trust, and metadata.
 - Secrets/PII — redacted before the LLM call (`[REDACTED:kind]`).
 - No raw-only mode: without an LLM provider, `retain` errors and writes nothing.
+
+## Schema v2
+
+- `sources` uniqueness is per `(bank_id, content_hash, session_id, actor)`, so the same message in different sessions/actors is kept as separate provenance while duplicate messages inside one payload are deduped before the LLM call.
+- FTS triggers fire only on `UPDATE OF text` (recall access counters and pin/trust updates no longer rewrite FTS).
+- Superseded facts and summaries set `valid_to` to the new event time, so `recall --as-of` returns the old memory before the change and excludes it after.
+- Existing databases migrate automatically on connect (`PRAGMA user_version = 2`).
 
 ## Dev set (P4 calibration)
 

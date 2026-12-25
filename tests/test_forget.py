@@ -84,6 +84,16 @@ def test_forget_by_query(conn, fake_embedder, fake_llm, tmp_path):
     assert "ERR_42" not in remaining
 
 
+def test_forget_dry_run_lists_targets_without_deleting(conn, fake_embedder, fake_llm, tmp_path):
+    res = _retain(conn, "I prefer dark mode and Python 3.12.", fake_embedder, fake_llm)
+    fid = res["fact_ids"][0]
+    out = forget(conn, tmp_path / "test.db", fact_id=fid, dry_run=True)
+    assert out["dry_run"] is True
+    assert out["fact_ids"] == [fid]
+    assert out["deleted_facts"] == 0
+    assert conn.execute("SELECT count(*) FROM facts WHERE id=?", (fid,)).fetchone()[0] == 1
+
+
 def test_verify_forget_detects_present_text(conn, fake_embedder, fake_llm, tmp_path):
     res = _retain(conn, "I prefer dark mode and Python 3.12.", fake_embedder, fake_llm)
     text = conn.execute("SELECT text FROM facts WHERE id=?", (res["fact_ids"][0],)).fetchone()[0]

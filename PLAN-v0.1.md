@@ -900,3 +900,19 @@ README.md
 - Tests: `tests/test_decide.py` (parse yes/no, numeric id, TypeSafe noul, config fallback/override), `tests/test_recall.py` (filter green/pizza, accept below threshold, reject all, fallback on error), TUI settings test. Tổng **137 test pass**.
 - Live test với `respan/span-01-lite`: `i hate what?` → trả `fact:3` + `summary:3` (trước đây abstain 0.413 < 0.53); `what's my favourite color?` → chỉ green, reject pizza; `quantum entanglement on Mars` → abstain `decision model rejected all candidates`.
 
+### 13.9 R20 — v0.1 upgrades: streaming, schema v2, CLI/TUI (2026-12-25)
+
+**Đã build:**
+- `aesthezy/llm.py`: SSE streaming thật (`stream: true`, parse `delta.content` / `reasoning_content`, fallback JSON response); retry/backoff 429/5xx (2s → 5s → 10s → 20s → 40s); `llm.thinking` cho z.ai/GLM; `max_output_tokens` default 16384, auto-double tối đa 2 lần (cap 65536), sửa bug lặp vô hạn khi chạm cap; decision model vẫn non-streaming.
+- `aesthezy/config.py`: `llm.stream` (default true, env `AESTHEZY_LLM_STREAM=0`), `llm.thinking` (`auto`/`enabled`/`disabled`), `AESTHEZY_LLM_MAX_OUTPUT_TOKENS`, `schema_version=2`.
+- `aesthezy/db.py` + `schema.sql`: migration v2 tự động trên `connect`/`init_db`; `sources` unique theo `(bank_id, content_hash, session_id, actor)`; FTS trigger chỉ `AFTER UPDATE OF text`; `PRAGMA user_version=2`.
+- `aesthezy/retain.py`: dedupe message trùng trong payload; giữ cùng message khác session/actor; `ingest_file(..., continue_on_error=True)` + CLI `--continue-on-error`; set `valid_to` cho fact/summary khi supersede theo event time của bản mới.
+- `aesthezy/recall.py`: `abstain_gate` option; `forget --query` không bị abstain; CLI `--no-abstain`.
+- `aesthezy/forget.py`: `dry_run` + CLI `--dry-run`.
+- `aesthezy/cli.py`: `aesthezy config list/get/set`, `aesthezy reindex`.
+- `aesthezy/tui.py`: switch **Streaming (SSE)**, field **Max output tokens**, nút **Rebuild index**, tab **Lịch sử** (audit log); `_set_status` dùng `rich.text.Text` để không crash khi lỗi provider chứa `[` `]`/newline.
+- Tests: **147 test pass** (streaming SSE, config file/env, output token retry, duplicate payload, different-session source, ingest continue-on-error, schema migration, summary valid_to/as_of, forget dry-run, CLI config/reindex, TUI audit/reindex/max tokens/markup error).
+- Benchmark: LongMemEval oracle subset 10 câu với Pollinations Granite 8B: 6/10 đúng (8/10 hoàn tất; 2 lỗi JSON model 8B; evidence đúng 7/8 câu hoàn tất); z.ai `glm-4.7-flash` streaming smoke 1/1 đúng, 10 câu bị chặn bởi z.ai `1113 Insufficient balance or no resource package`.
+
+**Còn lại:** update/merge review/undo, timezone config, privacy/encryption, scale/CI, benchmark subset lớn hơn với reader/judge mạnh hơn.
+

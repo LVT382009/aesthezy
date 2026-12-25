@@ -353,6 +353,11 @@ def _supersede_summaries_for_fact(
     return superseded
 
 
+def _fact_valid_from(conn: sqlite3.Connection, fact_id: int, fallback: int) -> int:
+    row = conn.execute("SELECT valid_from FROM facts WHERE id=?", (fact_id,)).fetchone()
+    return int(row["valid_from"]) if row and row["valid_from"] is not None else fallback
+
+
 def _apply_supersede(
     conn: sqlite3.Connection,
     bank_id: str,
@@ -392,9 +397,10 @@ def _apply_supersede(
             detail={"old_id": old_id, "policy": "both_untrusted"},
         )
         return "contradicts"
+    valid_to = _fact_valid_from(conn, new_id, now)
     conn.execute(
-        "UPDATE facts SET status='superseded', invalidated_at=?, superseded_by=?, pinned=0, updated_at=? WHERE id=?",
-        (now, new_id, now, old_id),
+        "UPDATE facts SET status='superseded', valid_to=?, invalidated_at=?, superseded_by=?, pinned=0, updated_at=? WHERE id=?",
+        (valid_to, now, new_id, now, old_id),
     )
     _add_edge(conn, bank_id, new_id, old_id, "supersedes")
     db.audit(
@@ -914,8 +920,8 @@ def retain(
                         old_id = int(cand["id"])
                         if f_trust == "trusted" and old_trust != "trusted":
                             conn.execute(
-                                "UPDATE facts SET status='superseded', invalidated_at=?, superseded_by=?, pinned=0, updated_at=? WHERE id=?",
-                                (now, fid, now, old_id),
+                                "UPDATE facts SET status='superseded', valid_to=?, invalidated_at=?, superseded_by=?, pinned=0, updated_at=? WHERE id=?",
+                                (_fact_valid_from(conn, fid, now), now, fid, now, old_id),
                             )
                             _add_edge(conn, bank_id, fid, old_id, "supersedes")
                             db.audit(conn, "supersede", actor="system", target_type="fact", target_id=old_id, detail={"by": fid, "policy": "trusted_over_untrusted"})
@@ -931,16 +937,16 @@ def retain(
                         elif f_trust == "trusted" and old_trust == "trusted":
                             if valid_to >= (cand["mentioned_at"] or 0):
                                 conn.execute(
-                                    "UPDATE facts SET status='superseded', invalidated_at=?, superseded_by=?, pinned=0, updated_at=? WHERE id=?",
-                                    (now, fid, now, old_id),
+                                    "UPDATE facts SET status='superseded', valid_to=?, invalidated_at=?, superseded_by=?, pinned=0, updated_at=? WHERE id=?",
+                                    (_fact_valid_from(conn, fid, now), now, fid, now, old_id),
                                 )
                                 _add_edge(conn, bank_id, fid, old_id, "supersedes")
                                 db.audit(conn, "supersede", actor="system", target_type="fact", target_id=old_id, detail={"by": fid, "policy": "recency"})
                                 _supersede_summaries_for_fact(conn, bank_id, cand, summary_id, summary_trust, now)
                             else:
                                 conn.execute(
-                                    "UPDATE facts SET status='superseded', invalidated_at=?, superseded_by=?, updated_at=? WHERE id=?",
-                                    (now, old_id, now, fid),
+                                    "UPDATE facts SET status='superseded', valid_to=?, invalidated_at=?, superseded_by=?, updated_at=? WHERE id=?",
+                                    (_fact_valid_from(conn, old_id, now), now, old_id, now, fid),
                                 )
                                 _add_edge(conn, bank_id, old_id, fid, "supersedes")
                                 db.audit(conn, "supersede", actor="system", target_type="fact", target_id=fid, detail={"by": old_id, "policy": "recency"})

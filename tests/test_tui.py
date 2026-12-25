@@ -85,6 +85,10 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
             assert screen.conn.execute("SELECT count(*) FROM facts").fetchone()[0] == 2
             assert screen.conn.execute("SELECT count(*) FROM summaries").fetchone()[0] == 1
 
+            tabs.active = "tab_audit"
+            await pilot.pause()
+            assert screen.query_one("#audit_table", DataTable).row_count > 0
+
             tabs.active = "tab_recall"
             screen.query_one("#recall_query", Input).focus()
             await pilot.pause()

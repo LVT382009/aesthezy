@@ -127,6 +127,7 @@ def forget(
     reason: str | None = None,
     verify: bool = True,
     embedder: Any = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     if not any([fact_id is not None, summary_id is not None, entity, query, session, source_hash, before is not None, after is not None]):
         raise ValueError("forget requires a selector: fact_id, summary_id, entity, query, session, source_hash, before, or after")
@@ -145,6 +146,17 @@ def forget(
     )
     if not fact_ids and not summary_ids:
         return {"deleted_facts": 0, "deleted_summaries": 0, "deleted_sources": 0, "clean": True, "verify": None}
+    if dry_run:
+        return {
+            "dry_run": True,
+            "fact_ids": sorted(fact_ids),
+            "summary_ids": sorted(summary_ids),
+            "deleted_facts": 0,
+            "deleted_summaries": 0,
+            "deleted_sources": 0,
+            "clean": True,
+            "verify": None,
+        }
 
     texts: list[str] = []
     hashes: list[str] = []

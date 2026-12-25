@@ -173,6 +173,7 @@ def cmd_forget(args: argparse.Namespace) -> int:
             after=db.parse_ts(args.after) if args.after else None,
             reason=args.reason,
             verify=not args.no_verify,
+            dry_run=bool(getattr(args, "dry_run", False)),
         )
         _emit(res, args.human, json.dumps(res, ensure_ascii=False, indent=2))
         return 0
@@ -441,6 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--reason", default=None)
     s.add_argument("--verify", action="store_true", default=True, help="verify byte-level after forget (default)")
     s.add_argument("--no-verify", action="store_true")
+    s.add_argument("--dry-run", action="store_true", help="show what would be deleted without deleting")
     s.add_argument("--bank", default="default")
     s.set_defaults(func=cmd_forget)
 

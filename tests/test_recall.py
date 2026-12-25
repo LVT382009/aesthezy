@@ -118,6 +118,9 @@ def test_recall_as_of_returns_old_fact(conn, fake_embedder, fake_llm):
     texts = " ".join(it["text"] for it in res["items"])
     assert "Hanoi" in texts
     assert "Saigon" not in texts
+    res_later = _recall(conn, "User lives in Hanoi", fake_embedder, as_of=parse_ts("2026-07-01"))
+    later_texts = " ".join(it["text"] for it in res_later["items"])
+    assert "Hanoi" not in later_texts
     res_now = _recall(conn, "User lives in Saigon", fake_embedder)
     assert "Saigon" in " ".join(it["text"] for it in res_now["items"])
 

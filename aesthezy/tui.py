@@ -419,6 +419,12 @@ class MainScreen(Screen):
                                     yield Button("Approve", id="mem_approve", variant="success", disabled=True)
                                     yield Button("Reject", id="mem_reject", variant="warning", disabled=True)
                                     yield Button("Forget", id="mem_forget", variant="error", disabled=True)
+                with TabPane("Lịch sử", id="tab_audit"):
+                    with Vertical(id="audit_root"):
+                        yield Static("Lịch sử hoạt động", classes="page_title")
+                        with Horizontal(classes="form_row"):
+                            yield Button("Làm mới", id="audit_refresh", variant="default")
+                        yield DataTable(id="audit_table", cursor_type="row")
                 with TabPane("Cài đặt", id="tab_settings"):
                     with VerticalScroll(id="settings_scroll"):
                         yield Static("Cài đặt", classes="page_title")
@@ -471,6 +477,11 @@ class MainScreen(Screen):
         table.add_column("Category", width=11)
         table.add_column("Trust", width=7)
         table.add_column("Status", width=8)
+        audit_table = self.query_one("#audit_table", DataTable)
+        audit_table.add_column("Thời gian", width=20)
+        audit_table.add_column("Action", width=14)
+        audit_table.add_column("Target", width=16)
+        audit_table.add_column("Detail", width=60)
         self._load_settings()
         self._refresh_all()
 
@@ -493,6 +504,7 @@ class MainScreen(Screen):
         self._refresh_top()
         self._refresh_home()
         self._refresh_memories()
+        self._refresh_audit()
 
     def _refresh_top(self) -> None:
         conn = self.conn
@@ -572,6 +584,20 @@ class MainScreen(Screen):
         elif self.selected is None:
             self.query_one("#mem_detail", Markdown).update("_Chọn một dòng để xem chi tiết._")
             self._set_detail_buttons(None)
+
+    def _refresh_audit(self) -> None:
+        if self.conn is None:
+            return
+        table = self.query_one("#audit_table", DataTable)
+        table.clear()
+        for r in self.conn.execute(
+            "SELECT ts, action, target_type, target_id, detail FROM audit_log ORDER BY id DESC LIMIT 100"
+        ):
+            detail = str(r["detail"] or "").replace("\n", " ")
+            if len(detail) > 80:
+                detail = detail[:77] + "…"
+            target = f"{r['target_type'] or ''}:{r['target_id'] or ''}".strip(":")
+            table.add_row(db.fmt_ts(r["ts"]), str(r["action"]), target, detail)
 
     def _set_detail_buttons(self, row: Any) -> None:
         pin = self.query_one("#mem_pin", Button)
@@ -660,6 +686,8 @@ class MainScreen(Screen):
             await self._run_doctor()
         elif bid == "set_reindex":
             await self._reindex()
+        elif bid == "audit_refresh":
+            self._refresh_audit()
 
     @on(DataTable.RowSelected, "#mem_table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
@@ -1018,6 +1046,8 @@ class AesthezyApp(App):
     #retain_status, #recall_status, #set_status { min-height: 1; margin-top: 1; }
     #retain_result, #recall_result { height: auto; }
     #memories_root { height: 1fr; }
+    #audit_root { height: 1fr; }
+    #audit_table { height: 1fr; }
     #mem_split { height: 1fr; }
     #mem_table_wrap { width: 3fr; height: 1fr; }
     #mem_table { height: 1fr; }
