@@ -59,6 +59,8 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
             "model": llm_cfg["model"],
             "has_api_key": bool(llm_cfg["api_key"]),
             "required_for_retain": True,
+            "stream": llm_cfg.get("stream", True),
+            "thinking": llm_cfg.get("thinking", "auto"),
             "max_calls_per_day": llm_cfg["max_calls_per_day"],
         }
         if not llm_cfg["configured"]:

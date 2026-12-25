@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from aesthezy import config
 from aesthezy.llm import LLMClient, LLMError
 
 
@@ -117,6 +118,47 @@ def test_ping_not_configured_and_disabled(conn):
     c2 = LLMClient(conn, cfg=_cfg("http://127.0.0.1:1/v1", enabled=False))
     with pytest.raises(LLMError, match="disabled"):
         c2.ping()
+
+
+def test_chat_json_streaming_sse(conn, mock_server):
+    mock_server.sse = True
+    client = LLMClient(conn, cfg=_cfg(mock_server.base_url))
+    out = client.chat_json("sys", "stream me")
+    assert out["category"] == "preferences"
+    req = mock_server.requests[0]
+    assert req["body"]["stream"] is True
+    assert req["headers"].get("Accept") == "text/event-stream"
+
+
+def test_chat_json_streaming_can_be_disabled(conn, mock_server):
+    client = LLMClient(conn, cfg=_cfg(mock_server.base_url, stream=False))
+    out = client.chat_json("sys", "no stream")
+    assert out["category"] == "preferences"
+    req = mock_server.requests[0]
+    assert "stream" not in req["body"]
+    assert req["headers"].get("Accept") == "application/json"
+
+
+def test_resolve_llm_config_reads_stream_and_thinking_from_file(conn, tmp_path, monkeypatch):
+    monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "config.json").write_text(
+        json.dumps(
+            {
+                "llm": {
+                    "base_url": "http://example.test/v1",
+                    "model": "mock-model",
+                    "stream": False,
+                    "thinking": "disabled",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = config.resolve_llm_config(conn, offline=False)
+    assert cfg["stream"] is False
+    assert cfg["thinking"] == "disabled"
+    assert cfg["max_output_tokens"] == 4096
 
 
 def test_code_fence_json(conn, mock_server):

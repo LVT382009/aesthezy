@@ -170,6 +170,18 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
     else:
         enabled = bool(enabled_setting)
     configured = bool(str(base_url).strip() and str(model).strip())
+    stream_setting = os.environ.get("AESTHEZY_LLM_STREAM")
+    if stream_setting is None:
+        stream_setting = get_setting(conn, "llm.stream", file_llm.get("stream", True))
+    if isinstance(stream_setting, str):
+        stream = stream_setting.strip().lower() not in {"0", "false", "no", "off", "disabled"}
+    else:
+        stream = bool(stream_setting)
+    thinking = str(
+        os.environ.get("AESTHEZY_LLM_THINKING")
+        or get_setting(conn, "llm.thinking", file_llm.get("thinking", "auto"))
+        or "auto"
+    ).strip().lower()
     return {
         "base_url": str(base_url).strip().rstrip("/"),
         "model": str(model).strip(),
@@ -178,8 +190,10 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
         "enabled": bool(configured and enabled and not offline),
         "offline": offline,
         "temperature": float(get_setting(conn, "llm.temperature", 0.0)),
-        "max_output_tokens": int(get_setting(conn, "llm.max_output_tokens", 1200)),
+        "max_output_tokens": int(get_setting(conn, "llm.max_output_tokens", 4096)),
         "max_input_tokens": int(get_setting(conn, "llm.max_input_tokens", 6000)),
+        "stream": stream,
+        "thinking": thinking,
         "timeout_s": float(get_setting(conn, "llm.timeout_s", 90)),
         "max_calls_per_day": int(get_setting(conn, "llm.max_calls_per_day", 500)),
         "batch_messages": int(get_setting(conn, "llm.batch_messages", 20)),

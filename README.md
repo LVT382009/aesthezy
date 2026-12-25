@@ -73,7 +73,9 @@ Or edit `~/.aesthezy/config.json`:
   "llm": {
     "base_url": "https://api.openai.com/v1",
     "api_key": "sk-...",
-    "model": "gpt-4o-mini"
+    "model": "gpt-4o-mini",
+    "stream": true,
+    "thinking": "auto"
   },
   "decision": {
     "enabled": "auto",
@@ -81,6 +83,8 @@ Or edit `~/.aesthezy/config.json`:
   }
 }
 ```
+
+`llm.stream` enables SSE streaming for LLM calls (default `true`; toggle in TUI **Cài đặt → Streaming (SSE)** or `AESTHEZY_LLM_STREAM=0`). The fixed decision model stays non-streaming. `llm.thinking` (`auto` / `enabled` / `disabled`) sends the `thinking` request field only for z.ai/GLM endpoints when explicitly enabled or disabled; use `disabled` for GLM reasoning models when doing structured JSON extraction.
 
 ## Models
 
@@ -170,7 +174,7 @@ index.rebuild(m.conn)
 - **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 4096). The client auto-doubles once when `finish_reason=length`, then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
 - **Decision model**: R19 uses the fixed Pollinations `respan/span-01-lite` judge; only its API key is needed (TUI **Cài đặt → Decision model**). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
-- **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); retry later or switch `llm.model` (e.g. `kilo-auto/free`). A failed LLM call writes nothing.
+- **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); the client retries 429/5xx with backoff (2s → 5s → 10s → 20s → 40s), then fails without writing. Streaming keeps connections open longer and can make provider rate limits more likely; toggle **Streaming (SSE)** off or set `llm.stream=false` if needed. A failed LLM call writes nothing.
 - **`retain` fails with `LLM preflight check failed`**: the model did not answer the test request (bad key, wrong model id, 429/5xx, or unreachable endpoint). Fix the endpoint/model, or set `llm.preflight=false` / pass `--no-preflight` to skip the check.
 
 ## License

@@ -120,6 +120,7 @@ class MockOpenAIServer:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
         self.responses: list[tuple[int, dict[str, Any]]] = []
+        self.sse = False
         self.default_content = json.dumps(
             {
                 "summary": "User prefers dark mode and Python 3.12.",
@@ -153,6 +154,36 @@ class MockOpenAIServer:
                         "choices": [{"index": 0, "message": {"role": "assistant", "content": server.default_content}, "finish_reason": "stop"}],
                         "usage": {"total_tokens": 10},
                     }
+                if server.sse and status == 200:
+                    choices = payload.get("choices") or []
+                    content = ""
+                    if choices:
+                        content = str((choices[0].get("message") or {}).get("content") or "")
+                    chunks = []
+                    for i in range(0, len(content), 12):
+                        chunks.append(
+                            {
+                                "id": "mock",
+                                "object": "chat.completion.chunk",
+                                "choices": [{"index": 0, "delta": {"content": content[i : i + 12]}, "finish_reason": None}],
+                            }
+                        )
+                    chunks.append(
+                        {
+                            "id": "mock",
+                            "object": "chat.completion.chunk",
+                            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        }
+                    )
+                    data = (
+                        "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+                    ).encode("utf-8")
+                    self.send_response(status)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 data = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")

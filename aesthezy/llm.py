@@ -41,6 +41,72 @@ def _extract_json(text: str) -> dict[str, Any]:
     raise ValueError("not a JSON object")
 
 
+def _content_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, dict):
+                parts.append(str(item.get("text") or item.get("content") or ""))
+            elif isinstance(item, str):
+                parts.append(item)
+        return "".join(parts)
+    return ""
+
+
+def _parse_sse_lines(lines: list[str]) -> dict[str, Any]:
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    finish_reason: str | None = None
+    usage: Any = None
+    model: str | None = None
+    response_id: str | None = None
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith(":") or not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        try:
+            chunk = json.loads(payload)
+        except ValueError as exc:
+            raise LLMError(f"LLM stream returned invalid JSON chunk: {payload[:200]}") from exc
+        if not isinstance(chunk, dict):
+            continue
+        if chunk.get("id"):
+            response_id = str(chunk["id"])
+        if chunk.get("model"):
+            model = str(chunk["model"])
+        if chunk.get("usage"):
+            usage = chunk["usage"]
+        choices = chunk.get("choices") or []
+        if not choices:
+            continue
+        choice = choices[0] or {}
+        delta = choice.get("delta") or choice.get("message") or {}
+        content = _content_text(delta.get("content"))
+        if content:
+            content_parts.append(content)
+        reasoning = _content_text(delta.get("reasoning_content") or delta.get("reasoning"))
+        if reasoning:
+            reasoning_parts.append(reasoning)
+        if choice.get("finish_reason"):
+            finish_reason = str(choice["finish_reason"])
+    message: dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
+    if reasoning_parts:
+        message["reasoning_content"] = "".join(reasoning_parts)
+    result: dict[str, Any] = {
+        "id": response_id,
+        "model": model,
+        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+    }
+    if usage is not None:
+        result["usage"] = usage
+    return result
+
+
 class LLMClient:
     def __init__(self, conn, cfg: dict[str, Any] | None = None, offline: bool | None = None) -> None:
         self.conn = conn
@@ -65,15 +131,30 @@ class LLMClient:
         ).fetchone()
         return int(row[0])
 
-    def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+    def _post(self, body: dict[str, Any], *, stream: bool | None = None) -> dict[str, Any]:
+        use_stream = bool(self.cfg.get("stream", True)) if stream is None else stream
+        payload = dict(body)
+        if use_stream:
+            payload["stream"] = True
+        thinking = str(self.cfg.get("thinking") or "auto").strip().lower()
+        base_url = str(self.cfg.get("base_url") or "")
+        if thinking in {"enabled", "disabled"} and ("z.ai" in base_url.lower() or "glm" in self.model.lower()):
+            payload["thinking"] = {"type": thinking}
         url = f"{self.cfg['base_url']}/chat/completions"
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream" if use_stream else "application/json",
+        }
         if self.cfg.get("api_key"):
             headers["Authorization"] = f"Bearer {self.cfg['api_key']}"
-        data = json.dumps(body).encode("utf-8")
+        data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=float(self.cfg.get("timeout_s", 90))) as resp:
+                content_type = str(resp.headers.get("Content-Type") or "").lower()
+                if "text/event-stream" in content_type:
+                    lines = [raw.decode("utf-8", errors="replace") for raw in resp]
+                    return _parse_sse_lines(lines)
                 raw = resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             detail = ""
@@ -84,6 +165,8 @@ class LLMClient:
             raise LLMError(f"LLM HTTP {exc.code}: {detail}") from exc
         except Exception as exc:
             raise LLMError(f"LLM request failed: {exc}") from exc
+        if raw.lstrip().startswith("data:"):
+            return _parse_sse_lines(raw.splitlines())
         try:
             return json.loads(raw)
         except ValueError as exc:
@@ -135,7 +218,7 @@ class LLMClient:
             "temperature": float(self.cfg.get("temperature", 0.0)),
         }
         try:
-            data = self._post(body)
+            data = self._post(body, stream=False)
             choice = data["choices"][0]
             content = choice["message"].get("content") or ""
             if not content.strip():
@@ -205,16 +288,20 @@ class LLMClient:
                 {"role": "user", "content": user},
             ],
             "temperature": float(self.cfg.get("temperature", 0.0)),
-            "max_tokens": int(self.cfg.get("max_output_tokens", 1200)),
+            "max_tokens": int(self.cfg.get("max_output_tokens", 4096)),
         }
         started = time.time()
         last_err: Exception | None = None
         use_response_format = True
-        for attempt in range(2):
+        json_attempt = 0
+        http_attempt = 0
+        attempts = 0
+        while True:
+            attempts += 1
             body = dict(base_body)
             if use_response_format:
                 body["response_format"] = {"type": "json_object"}
-            if attempt == 1:
+            if json_attempt == 1:
                 body["messages"] = [
                     {"role": "system", "content": system},
                     {
@@ -228,7 +315,7 @@ class LLMClient:
                 content = choice["message"].get("content") or ""
                 if not content.strip():
                     finish = choice.get("finish_reason")
-                    if finish == "length" and attempt == 0:
+                    if finish == "length" and json_attempt == 0:
                         base_body["max_tokens"] = min(8192, int(base_body["max_tokens"]) * 2)
                         continue
                     raise LLMError(
@@ -246,22 +333,25 @@ class LLMClient:
                     actor="llm",
                     target_type="model",
                     target_id=self.model,
-                    detail={"ok": True, "ms": int((time.time() - started) * 1000), "attempt": attempt + 1},
+                    detail={"ok": True, "ms": int((time.time() - started) * 1000), "attempt": attempts},
                 )
                 return parsed
             except LLMError as exc:
                 last_err = exc
                 msg = str(exc)
-                if "response_format" in msg and attempt == 0:
+                if "response_format" in msg and json_attempt == 0:
                     use_response_format = False
                     continue
-                if ("HTTP 429" in msg or "HTTP 5" in msg or "request failed" in msg) and attempt == 0:
-                    time.sleep(2.0)
+                if ("HTTP 429" in msg or "HTTP 5" in msg or "request failed" in msg) and http_attempt < 4:
+                    delay = 2.0 if http_attempt == 0 else min(60.0, 5.0 * (2 ** (http_attempt - 1)))
+                    time.sleep(delay)
+                    http_attempt += 1
                     continue
                 break
             except (ValueError, KeyError, IndexError, TypeError) as exc:
                 last_err = exc
-                if attempt == 0:
+                if json_attempt == 0:
+                    json_attempt = 1
                     continue
                 break
         db.audit(

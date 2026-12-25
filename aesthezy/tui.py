@@ -62,7 +62,7 @@ def _resolve_key(input_key: str) -> str:
     return str(llm.get("api_key") or "").strip()
 
 
-def _llm_cfg(base_url: str, model: str, api_key: str) -> dict[str, Any]:
+def _llm_cfg(base_url: str, model: str, api_key: str, stream: bool = True) -> dict[str, Any]:
     base = base_url.strip().rstrip("/")
     model = model.strip()
     return {
@@ -75,6 +75,8 @@ def _llm_cfg(base_url: str, model: str, api_key: str) -> dict[str, Any]:
         "temperature": 0.0,
         "max_output_tokens": 4096,
         "max_input_tokens": 6000,
+        "stream": stream,
+        "thinking": "auto",
         "timeout_s": 90,
         "max_calls_per_day": 500,
         "batch_messages": 20,
@@ -417,7 +419,9 @@ class MainScreen(Screen):
                         yield Input(password=True, id="set_api_key", placeholder="để trống để giữ key hiện tại")
                         with Horizontal(classes="form_row"):
                             yield Switch(value=True, id="set_preflight")
-                            yield Label("Preflight ping trước khi retain", classes="switch_label")
+                            yield Label("Preflight ping", classes="switch_label")
+                            yield Switch(value=True, id="set_stream")
+                            yield Label("Streaming (SSE)", classes="switch_label")
                         yield Static("Decision model — Respan Span-01 Lite (Pollinations)", classes="section_heading")
                         yield Static(
                             "Model cố định: respan/span-01-lite · Base URL: https://gen.pollinations.ai/v1 · chỉ cần API key.",
@@ -576,6 +580,7 @@ class MainScreen(Screen):
         self.query_one("#set_model", Input).value = str(cfg.get("model") or "")
         self.query_one("#set_api_key", Input).value = ""
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
+        self.query_one("#set_stream", Switch).value = bool(cfg.get("stream", True))
         dec = _load_decision_config()
         dec_enabled = str(dec.get("enabled", "auto")).strip().lower() not in {"0", "false", "no", "off", "disabled"}
         self.query_one("#set_decision_enabled", Switch).value = dec_enabled
@@ -838,6 +843,7 @@ class MainScreen(Screen):
             _save_decision_config(decision_enabled, decision_key)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
+                config.set_setting(self.conn, "llm.stream", bool(self.query_one("#set_stream", Switch).value))
             self._load_settings()
             self._refresh_all()
             self._set_status("#set_status", "Đã lưu cài đặt.", "#3fb950")
@@ -858,7 +864,7 @@ class MainScreen(Screen):
         button.disabled = True
         self._set_status("#set_status", "Đang kiểm tra kết nối LLM…", "#58a6ff")
         try:
-            cfg = _llm_cfg(base, model, _resolve_key(key))
+            cfg = _llm_cfg(base, model, _resolve_key(key), stream=bool(self.query_one("#set_stream", Switch).value))
             res = await asyncio.to_thread(_worker_ping, cfg)
             self._set_status("#set_status", f"Kết nối OK — model trả lời: {str(res)[:120]}", "#3fb950")
         except Exception as exc:
