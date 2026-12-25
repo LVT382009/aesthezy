@@ -74,7 +74,7 @@ def _llm_cfg(base_url: str, model: str, api_key: str, stream: bool = True) -> di
         "enabled": bool(base and model),
         "offline": False,
         "temperature": 0.0,
-        "max_output_tokens": 4096,
+        "max_output_tokens": 16384,
         "max_input_tokens": 6000,
         "stream": stream,
         "thinking": "auto",

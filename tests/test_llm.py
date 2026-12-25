@@ -158,7 +158,18 @@ def test_resolve_llm_config_reads_stream_and_thinking_from_file(conn, tmp_path, 
     cfg = config.resolve_llm_config(conn, offline=False)
     assert cfg["stream"] is False
     assert cfg["thinking"] == "disabled"
-    assert cfg["max_output_tokens"] == 4096
+    assert cfg["max_output_tokens"] == 16384
+    monkeypatch.setenv("AESTHEZY_LLM_MAX_OUTPUT_TOKENS", "20000")
+    assert config.resolve_llm_config(conn, offline=False)["max_output_tokens"] == 20000
+
+
+def test_length_retry_doubles_and_stops(conn, mock_server):
+    bad = (200, {"choices": [{"message": {"content": ""}, "finish_reason": "length"}]})
+    mock_server.responses.extend([bad, bad, bad])
+    client = LLMClient(conn, cfg=_cfg(mock_server.base_url, max_output_tokens=100))
+    with pytest.raises(LLMError, match="empty content"):
+        client.chat_json("sys", "long")
+    assert [r["body"]["max_tokens"] for r in mock_server.requests] == [100, 200, 400]
 
 
 def test_code_fence_json(conn, mock_server):

@@ -34,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
     "llm.base_url": "",
     "llm.model": "",
     "llm.temperature": 0.0,
-    "llm.max_output_tokens": 4096,
+    "llm.max_output_tokens": 16384,
     "llm.max_input_tokens": 6000,
     "llm.timeout_s": 90,
     "llm.max_calls_per_day": 500,
@@ -190,7 +190,10 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
         "enabled": bool(configured and enabled and not offline),
         "offline": offline,
         "temperature": float(get_setting(conn, "llm.temperature", 0.0)),
-        "max_output_tokens": int(get_setting(conn, "llm.max_output_tokens", 4096)),
+        "max_output_tokens": int(
+            os.environ.get("AESTHEZY_LLM_MAX_OUTPUT_TOKENS")
+            or get_setting(conn, "llm.max_output_tokens", 16384)
+        ),
         "max_input_tokens": int(get_setting(conn, "llm.max_input_tokens", 6000)),
         "stream": stream,
         "thinking": thinking,

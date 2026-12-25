@@ -171,7 +171,7 @@ index.rebuild(m.conn)
 
 ## Troubleshooting
 
-- **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 4096). The client auto-doubles once when `finish_reason=length`, then errors with a clear message.
+- **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 16384; override with `AESTHEZY_LLM_MAX_OUTPUT_TOKENS`). On `finish_reason=length` the client retries up to twice with doubled `max_tokens` (capped at 65536), then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
 - **Decision model**: R19 uses the fixed Pollinations `respan/span-01-lite` judge; only its API key is needed (TUI **Cài đặt → Decision model**). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
 - **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); the client retries 429/5xx with backoff (2s → 5s → 10s → 20s → 40s), then fails without writing. Streaming keeps connections open longer and can make provider rate limits more likely; toggle **Streaming (SSE)** off or set `llm.stream=false` if needed. A failed LLM call writes nothing.

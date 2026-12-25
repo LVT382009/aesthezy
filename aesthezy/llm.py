@@ -288,13 +288,14 @@ class LLMClient:
                 {"role": "user", "content": user},
             ],
             "temperature": float(self.cfg.get("temperature", 0.0)),
-            "max_tokens": int(self.cfg.get("max_output_tokens", 4096)),
+            "max_tokens": int(self.cfg.get("max_output_tokens", 16384)),
         }
         started = time.time()
         last_err: Exception | None = None
         use_response_format = True
         json_attempt = 0
         http_attempt = 0
+        length_retries = 0
         attempts = 0
         while True:
             attempts += 1
@@ -315,8 +316,11 @@ class LLMClient:
                 content = choice["message"].get("content") or ""
                 if not content.strip():
                     finish = choice.get("finish_reason")
-                    if finish == "length" and json_attempt == 0:
-                        base_body["max_tokens"] = min(8192, int(base_body["max_tokens"]) * 2)
+                    current_max = int(base_body["max_tokens"])
+                    next_max = min(65536, current_max * 2)
+                    if finish == "length" and json_attempt == 0 and length_retries < 2 and next_max > current_max:
+                        base_body["max_tokens"] = next_max
+                        length_retries += 1
                         continue
                     raise LLMError(
                         f"LLM returned empty content (finish_reason={finish}); "
