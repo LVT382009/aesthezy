@@ -174,6 +174,20 @@ Notes:
 - `scripts/calibrate_abstention.py` sweeps `tau_rerank` / `tau_dense` on the dev set (answerable vs unanswerable) under a false-abstain budget (default ≤2%), then picks the max-margin threshold. Current calibrated values: `tau_rerank=0.53`, `tau_dense=0.31`. These are thresholds calibrated on this dev set, not probabilities; recalibrate on your own data.
 - `granite` deep tier is reserved (not active in v0.1; default is single-tier blink + reranker); `gte` is downloaded/reserved but not wired.
 
+## Benchmark (LongMemEval oracle subset)
+
+`scripts/bench_longmemeval.py` runs LongMemEval oracle/S with a fresh Aesthezy DB per question: retain haystack sessions → recall evidence → reader LLM answers → LLM judge. Results below are a **stratified subset, not full LongMemEval-S**.
+
+- **10-question oracle subset** (seed 20261225, free Pollinations Granite 8B): **6/10 correct (60%)**, 8/10 completed (75% among completed), 2 LLM JSON parse errors from the small model; evidence correct on 7/8 completed; abstention 2/4, non-abstention 4/6.
+- **z.ai GLM-4.7-Flash streaming smoke**: 1/1 correct; the 10-question attempt was blocked by z.ai HTTP 429 code `1113 Insufficient balance or no resource package` (no money spent).
+- **20-question oracle subset** (same seed/model): see the latest run report in the thread/work directory; it is still a subset, not the full 500-question benchmark.
+
+Run it yourself (env `AESTHEZY_LLM_*` selects the model; the judge/reader use the same configured LLM):
+
+```bash
+python scripts/bench_longmemeval.py --data longmemeval_oracle.json --limit 10 --out results/oracle_10.jsonl --report results/oracle_10.report.json
+```
+
 ## Optional USearch backend
 
 `sqlite-vec` is the default. To switch to USearch 2.26.6 (extra `[usearch]`):
