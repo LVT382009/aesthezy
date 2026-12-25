@@ -88,7 +88,9 @@ def test_schema_v2_migration_updates_index_and_triggers(tmp_path):
     c.close()
 
     c2 = db.connect(p)
-    assert c2.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c2.execute("PRAGMA user_version").fetchone()[0] == 3
+    tables = {r[0] for r in c2.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"retain_ops", "fact_revisions"} <= tables
     idx_sql = c2.execute(
         "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_sources_bank_hash'"
     ).fetchone()[0]

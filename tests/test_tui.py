@@ -7,6 +7,7 @@ from pathlib import Path
 from textual.widgets import DataTable, Input, Markdown, Static, Switch, TabbedContent, TextArea
 
 from aesthezy import cli, config, db
+from aesthezy.retain import retain
 from aesthezy.tui import AesthezyApp, ConfirmScreen, MainScreen, SetupScreen
 
 
@@ -59,6 +60,55 @@ def test_tui_setup_creates_db_and_opens_main(tmp_path, monkeypatch, mock_server)
             assert saved["llm"]["base_url"] == mock_server.base_url
             if app.screen.memory is not None:
                 app.screen.memory.close()
+
+    asyncio.run(run())
+
+
+def test_tui_audit_undo(tmp_path, monkeypatch, mock_server, fake_embedder, fake_reranker, fake_llm):
+    _env(monkeypatch, mock_server, tmp_path)
+    _fake_models(monkeypatch, fake_embedder, fake_reranker)
+    db_path = tmp_path / "tui_undo.db"
+    conn = db.init_db(db_path)
+    fake_llm.override = {
+        "summary": "User prefers dark mode.",
+        "category": "preferences",
+        "facts": [
+            {
+                "text": "User prefers dark mode.",
+                "subject": "user",
+                "predicate": "prefers",
+                "object": "dark mode",
+                "network": "opinion",
+                "confidence": 0.9,
+            }
+        ],
+        "entities": [],
+    }
+    retain(conn, [{"text": "I prefer dark mode."}], embedder=fake_embedder, llm=fake_llm)
+    assert conn.execute("SELECT count(*) FROM facts").fetchone()[0] == 1
+    conn.close()
+    app = AesthezyApp(db_path, force_setup=False)
+
+    async def run() -> None:
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.pause()
+            assert isinstance(app.screen, MainScreen)
+            screen = app.screen
+            tabs = screen.query_one("#tabs", TabbedContent)
+            tabs.active = "tab_audit"
+            await pilot.pause()
+            await pilot.click("#audit_undo")
+            await pilot.pause()
+            assert isinstance(app.screen, ConfirmScreen)
+            await pilot.click("#confirm_yes")
+            await _wait_for(
+                pilot,
+                lambda: "Đã hoàn tác" in str(screen.query_one("#audit_status", Static).render()),
+            )
+            assert screen.conn.execute("SELECT count(*) FROM facts").fetchone()[0] == 0
+            assert screen.conn.execute("SELECT count(*) FROM summaries").fetchone()[0] == 0
+            if screen.memory is not None:
+                screen.memory.close()
 
     asyncio.run(run())
 

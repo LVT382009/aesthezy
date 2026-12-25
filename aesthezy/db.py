@@ -6,22 +6,38 @@ import json
 import re
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
 from . import config
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def now_ts() -> int:
     return int(time.time())
 
 
-def parse_ts(value: Any, default: int | None = None) -> int:
-    """Parse epoch seconds/ms, ISO strings, or LongMemEval-style timestamps."""
+def _coerce_tz(tz: Any) -> tzinfo:
+    if tz is None:
+        return timezone.utc
+    if isinstance(tz, tzinfo):
+        return tz
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        return ZoneInfo(str(tz))
+    except (ZoneInfoNotFoundError, ValueError):
+        return timezone.utc
+
+
+def parse_ts(value: Any, default: int | None = None, tz: Any = None) -> int:
+    """Parse epoch seconds/ms, ISO strings, or LongMemEval-style timestamps.
+
+    Naive timestamps are interpreted in the configured timezone (default UTC).
+    """
     if value is None or value == "":
         return now_ts() if default is None else default
     if isinstance(value, bool):
@@ -35,7 +51,8 @@ def parse_ts(value: Any, default: int | None = None) -> int:
     if not s:
         return now_ts() if default is None else default
     if re.fullmatch(r"\d+(\.\d+)?", s):
-        return parse_ts(float(s), default)
+        return parse_ts(float(s), default, tz=tz)
+    zone = _coerce_tz(tz)
     # LongMemEval: "2023/05/20 (Sat) 02:21" or "2023/05/20 (Sat) 02:21:00"
     m = re.match(r"^(\d{4})/(\d{1,2})/(\d{1,2})(?:\s*\([^)]*\))?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?", s)
     if m:
@@ -43,28 +60,30 @@ def parse_ts(value: Any, default: int | None = None) -> int:
         hh = int(m.group(4) or 0)
         mm = int(m.group(5) or 0)
         ss = int(m.group(6) or 0)
-        return int(calendar.timegm(datetime(y, mo, d, hh, mm, ss).timetuple()))
+        return int(datetime(y, mo, d, hh, mm, ss, tzinfo=zone).timestamp())
     iso = s.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(iso)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=zone)
         return int(dt.timestamp())
     except ValueError:
         pass
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M", "%Y/%m/%d"):
         try:
-            dt = datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
+            dt = datetime.strptime(s, fmt).replace(tzinfo=zone)
             return int(dt.timestamp())
         except ValueError:
             continue
     return now_ts() if default is None else default
 
 
-def fmt_ts(ts: int | None) -> str:
+def fmt_ts(ts: int | None, tz: Any = None) -> str:
     if not ts:
         return ""
-    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    zone = _coerce_tz(tz)
+    label = "UTC" if zone is timezone.utc else (zone.tzname(datetime.fromtimestamp(int(ts), tz=zone)) or str(zone))
+    return datetime.fromtimestamp(int(ts), tz=zone).strftime(f"%Y-%m-%d %H:%M {label}")
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -100,6 +119,21 @@ def migrate(conn: sqlite3.Connection) -> None:
             "INSERT INTO fts_summaries(fts_summaries, rowid, text) VALUES ('delete', old.id, old.text); "
             "INSERT INTO fts_summaries(rowid, text) VALUES (new.id, new.text); END"
         )
+    if version < 3:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS retain_ops ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, bank_id TEXT NOT NULL, ts INTEGER NOT NULL, "
+            "undone INTEGER NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '{}')"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_retain_ops_bank_ts ON retain_ops(bank_id, ts)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS fact_revisions ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, fact_id INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE, "
+            "op_id INTEGER, text TEXT NOT NULL, content_hash TEXT NOT NULL, mentioned_at INTEGER, confidence REAL, "
+            "source_ids TEXT NOT NULL DEFAULT '[]', trust TEXT, model TEXT, replaced_at INTEGER NOT NULL)"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_revisions_fact ON fact_revisions(fact_id)")
+    if version < SCHEMA_VERSION:
         conn.execute(
             "INSERT INTO settings(key, value) VALUES ('schema_version', ?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",

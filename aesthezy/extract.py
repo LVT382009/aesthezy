@@ -141,6 +141,7 @@ def validate_extraction(
     categories: list[str],
     max_summary_words: int = 200,
     source_text: str | None = None,
+    tz: Any = None,
 ) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ExtractionError("LLM output is not a JSON object")
@@ -236,7 +237,7 @@ def validate_extraction(
         valid_from_ts = None
         valid_from_invalid = False
         if valid_from not in (None, ""):
-            parsed = parse_ts(valid_from, default=0)
+            parsed = parse_ts(valid_from, default=0, tz=tz)
             if parsed and parsed > 0:
                 valid_from_ts = parsed
             else:

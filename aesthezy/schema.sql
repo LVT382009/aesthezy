@@ -224,6 +224,31 @@ CREATE TABLE IF NOT EXISTS llm_cache (
   created_at INTEGER NOT NULL
 );
 
+-- Undo journal: one row per retain call, plus old text for rewritten (merged) facts.
+CREATE TABLE IF NOT EXISTS retain_ops (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bank_id TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  undone INTEGER NOT NULL DEFAULT 0,
+  detail TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_retain_ops_bank_ts ON retain_ops(bank_id, ts);
+
+CREATE TABLE IF NOT EXISTS fact_revisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  fact_id INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE,
+  op_id INTEGER,
+  text TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  mentioned_at INTEGER,
+  confidence REAL,
+  source_ids TEXT NOT NULL DEFAULT '[]',
+  trust TEXT,
+  model TEXT,
+  replaced_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fact_revisions_fact ON fact_revisions(fact_id);
+
 -- Only used when vector.backend = usearch (optional extra).
 CREATE TABLE IF NOT EXISTS vector_indexes (
   name TEXT PRIMARY KEY,

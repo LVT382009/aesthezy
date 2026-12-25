@@ -2,7 +2,7 @@
 
 Local-first, single-file agent memory. LLM-summarized, categorized, provenance-tracked, and truly forgettable.
 
-> Status: v0.1.0 — core memory (retain / recall / trust / forget) in one SQLite file, plus a guided TUI. R19: decision model restored as an LLM yes/no judge (supports Respan TypeSafe `noul` models). LLM calls support SSE streaming with a TUI toggle; schema v2 migrates existing DBs automatically.
+> Status: v0.1.0 — core memory (retain / recall / trust / forget / undo) in one SQLite file, plus a guided TUI. R19: decision model restored as an LLM yes/no judge (supports Respan TypeSafe `noul` models). LLM calls support SSE streaming with a TUI toggle; schema v3 migrates existing DBs automatically.
 
 ## What it does
 
@@ -36,7 +36,7 @@ aesthezy tui --offline   # recall existing memories without an LLM
 
 ![Aesthezy TUI home](docs/tui-home.png)
 
-The TUI has six tabs — **Tổng quan** (overview), **Ghi nhớ** (retain or ingest JSONL file), **Nhớ lại** (recall), **Ký ức** (browse / pin / review / forget selected or by query), **Lịch sử** (audit log), and **Cài đặt** (LLM settings, streaming toggle, max output tokens, reindex, doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
+The TUI has six tabs — **Tổng quan** (overview), **Ghi nhớ** (retain or ingest JSONL file), **Nhớ lại** (recall), **Ký ức** (browse / pin / review / forget selected or by query), **Lịch sử** (audit log + undo last retain), and **Cài đặt** (LLM settings, streaming toggle, max output tokens, timezone, reindex, doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
 
 ![Aesthezy TUI setup](docs/tui-setup.png)
 
@@ -86,6 +86,8 @@ Or edit `~/.aesthezy/config.json`:
 
 `llm.stream` enables SSE streaming for LLM calls (default `true`; toggle in TUI **Cài đặt → Streaming (SSE)** or `AESTHEZY_LLM_STREAM=0`). The fixed decision model stays non-streaming. `llm.thinking` (`auto` / `enabled` / `disabled`) sends the `thinking` request field only for z.ai/GLM endpoints when explicitly enabled or disabled; use `disabled` for GLM reasoning models when doing structured JSON extraction.
 
+`timezone` (DB setting, default `UTC`; env `AESTHEZY_TIMEZONE` overrides) controls how naive timestamps are interpreted for retain, `recall --as-of`, and `forget --before/--after`. Set an IANA zone such as `Asia/Ho_Chi_Minh` in TUI **Cài đặt → Timezone** or with `aesthezy config set timezone Asia/Ho_Chi_Minh`. Windows installs pull `tzdata` automatically.
+
 ## Models
 
 ```bash
@@ -122,6 +124,7 @@ All commands print JSON by default (agent-friendly); add `--human` for readable 
 | `aesthezy config list/get/set` | Read or update DB settings (e.g. `llm.max_output_tokens`, `llm.stream`) |
 | `aesthezy reindex` | Rebuild the vector index from the `embeddings` table |
 | `aesthezy cleanup` | Prune old audit/cache/tombstones (`--audit-days`, `--cache-days`, `--tombstone-days`, `--vacuum`) |
+| `aesthezy undo` | Undo the last retain operation (delete newly created facts/summaries, restore superseded rows and rewritten merge text) |
 | `aesthezy models list/pull/verify` | Model management |
 | `aesthezy doctor [--ping]` | Environment / model / LLM checks (`--ping` sends a test request to the LLM) |
 
@@ -137,18 +140,21 @@ print(packet["text"])
 m.forget(fact_id=1, verify=True)
 ```
 
+`m.undo()` reverses the most recent `retain` call (same journal as `aesthezy undo`).
+
 ## What is NOT stored
 
 - Raw/verbatim messages — never. `sources` keeps only `content_hash`, timestamp, actor, kind, session, trust, and metadata.
 - Secrets/PII — redacted before the LLM call (`[REDACTED:kind]`).
 - No raw-only mode: without an LLM provider, `retain` errors and writes nothing.
 
-## Schema v2
+## Schema v3
 
+- **Undo journal (v3):** `retain_ops` stores one compact diff per retain call; `fact_revisions` keeps the previous text only when a merge rewrites an existing fact. `aesthezy undo` deletes facts/summaries created by the last retain, restores superseded facts/summaries (including pinned state and `valid_to`), restores rewritten merge text + embedding, and removes now-unreferenced sources/entities. `forget` cascades `fact_revisions`; undo never stores raw messages.
 - `sources` uniqueness is per `(bank_id, content_hash, session_id, actor)`, so the same message in different sessions/actors is kept as separate provenance while duplicate messages inside one payload are deduped before the LLM call.
 - FTS triggers fire only on `UPDATE OF text` (recall access counters and pin/trust updates no longer rewrite FTS).
 - Superseded facts and summaries set `valid_to` to the new event time, so `recall --as-of` returns the old memory before the change and excludes it after.
-- Existing databases migrate automatically on connect (`PRAGMA user_version = 2`).
+- Existing databases migrate automatically on connect (`PRAGMA user_version = 3`).
 
 ## Dev set (P4 calibration)
 
@@ -184,6 +190,8 @@ index.rebuild(m.conn)
 - **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 16384; override with `AESTHEZY_LLM_MAX_OUTPUT_TOKENS`). On `finish_reason=length` the client retries up to twice with doubled `max_tokens` (capped at 65536), then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
 - **Decision model**: R19 uses the fixed Pollinations `respan/span-01-lite` judge; only its API key is needed (TUI **Cài đặt → Decision model**). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
+- **Timestamps are off by 7 hours**: set `timezone` to `Asia/Ho_Chi_Minh` (`aesthezy config set timezone Asia/Ho_Chi_Minh` or TUI **Cài đặt → Timezone**); naive timestamps in retain, `recall --as-of`, and `forget --before/--after` use that zone. `AESTHEZY_TIMEZONE` overrides it.
+- **A retain/update/merge went wrong**: run `aesthezy undo` (or TUI **Lịch sử → Hoàn tác lần ghi cuối**) to reverse the most recent retain call. Undo restores superseded facts/summaries and rewritten merge text; it does not undo `forget` (which is intentionally irreversible).
 - **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); the client retries 429/5xx with backoff (2s → 5s → 10s → 20s → 40s), then fails without writing. Streaming keeps connections open longer and can make provider rate limits more likely; toggle **Streaming (SSE)** off or set `llm.stream=false` if needed. A failed LLM call writes nothing.
 - **`retain` fails with `LLM preflight check failed`**: the model did not answer the test request (bad key, wrong model id, 429/5xx, or unreachable endpoint). Fix the endpoint/model, or set `llm.preflight=false` / pass `--no-preflight` to skip the check.
 

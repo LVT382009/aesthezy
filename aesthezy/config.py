@@ -21,7 +21,8 @@ DEFAULT_CATEGORIES = [
 ]
 
 DEFAULTS: dict[str, Any] = {
-    "schema_version": "2",
+    "schema_version": "3",
+    "timezone": "UTC",
     "vector.backend": "sqlite-vec",
     "embedding.fast.model": "minishlab/blink-multilingual-64M-int8",
     "embedding.fast.dim": 256,
@@ -98,6 +99,40 @@ def save_file_config(cfg: dict[str, Any]) -> Path:
     except OSError:
         pass
     return p
+
+
+def resolve_timezone_name(conn=None) -> str:
+    name = os.environ.get("AESTHEZY_TIMEZONE")
+    if not name and conn is not None:
+        name = get_setting(conn, "timezone", "UTC")
+    if not name:
+        name = "UTC"
+    return str(name).strip() or "UTC"
+
+
+def get_timezone(conn=None):
+    """Return a tzinfo for the configured IANA timezone; fall back to UTC."""
+    from datetime import timezone as _tz
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    name = resolve_timezone_name(conn)
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return _tz.utc
+
+
+def validate_timezone(name: str) -> str:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    value = str(name or "").strip()
+    if not value:
+        raise ValueError("timezone must be non-empty")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"unknown timezone: {value}") from exc
+    return value
 
 
 def is_offline() -> bool:

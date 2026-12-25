@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import __version__, config, db, doctor, forget as forget_mod, index, maintenance, models, recall as recall_mod, trust
+from . import __version__, config, db, doctor, forget as forget_mod, index, maintenance, models, recall as recall_mod, trust, undo as undo_mod
 from .llm import LLMClient, LLMError
 from .retain import RetainError, ingest_file, retain
 
@@ -118,7 +118,7 @@ def cmd_retain(args: argparse.Namespace) -> int:
 def cmd_recall(args: argparse.Namespace) -> int:
     conn, _ = _open(args)
     try:
-        as_of = db.parse_ts(args.as_of) if args.as_of else None
+        as_of = db.parse_ts(args.as_of, tz=config.get_timezone(conn)) if args.as_of else None
         res = recall_mod.recall(
             conn,
             args.query,
@@ -169,8 +169,8 @@ def cmd_forget(args: argparse.Namespace) -> int:
             query=args.query,
             session=args.session,
             source_hash=args.source_hash,
-            before=db.parse_ts(args.before) if args.before else None,
-            after=db.parse_ts(args.after) if args.after else None,
+            before=db.parse_ts(args.before, tz=config.get_timezone(conn)) if args.before else None,
+            after=db.parse_ts(args.after, tz=config.get_timezone(conn)) if args.after else None,
             reason=args.reason,
             verify=not args.no_verify,
             dry_run=bool(getattr(args, "dry_run", False)),
@@ -342,6 +342,8 @@ def cmd_config(args: argparse.Namespace) -> int:
                 value = json.loads(raw)
             except ValueError:
                 value = raw
+            if key == "timezone":
+                value = config.validate_timezone(str(value))
             config.set_setting(conn, key, value)
             conn.commit()
             out = {"key": key, "value": value}
@@ -376,6 +378,18 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
             tombstone_days=args.tombstone_days,
             vacuum=bool(args.vacuum),
         )
+        _emit(res, args.human, json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        return _fail(str(exc))
+    finally:
+        conn.close()
+
+
+def cmd_undo(args: argparse.Namespace) -> int:
+    conn, _ = _open(args)
+    try:
+        res = undo_mod.undo_last(conn, bank_id=args.bank)
         _emit(res, args.human, json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:
@@ -509,6 +523,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tombstone-days", type=int, default=90)
     s.add_argument("--vacuum", action="store_true")
     s.set_defaults(func=cmd_cleanup)
+
+    s = sub.add_parser("undo", help="undo the last retain operation")
+    s.add_argument("--bank", default="default")
+    s.set_defaults(func=cmd_undo)
 
     s = sub.add_parser("doctor", help="environment / model / LLM checks")
     s.add_argument("--ping", action="store_true")

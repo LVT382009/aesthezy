@@ -29,7 +29,7 @@ from textual.widgets import (
     TextArea,
 )
 
-from . import Memory, config, db, doctor, index
+from . import Memory, config, db, doctor, index, undo as undo_mod
 from .forget import forget as forget_memory
 from .llm import LLMClient
 from .recall import recall
@@ -194,19 +194,29 @@ def _worker_reindex(db_path: Path) -> dict[str, Any]:
         conn.close()
 
 
+def _worker_undo(db_path: Path) -> dict[str, Any]:
+    conn = db.connect(db_path)
+    try:
+        return undo_mod.undo_last(conn)
+    finally:
+        conn.close()
+
+
 class ConfirmScreen(ModalScreen[bool]):
     BINDINGS = [Binding("escape", "cancel", "Huỷ")]
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, confirm_label: str = "Xoá thật", confirm_variant: str = "error") -> None:
         super().__init__()
         self.message = message
+        self.confirm_label = confirm_label
+        self.confirm_variant = confirm_variant
 
     def compose(self) -> ComposeResult:
         with Container(id="confirm_card"):
             yield Static(self.message, id="confirm_msg")
             with Horizontal(classes="button_row"):
                 yield Button("Huỷ", id="confirm_no", variant="default")
-                yield Button("Xoá thật", id="confirm_yes", variant="error")
+                yield Button(self.confirm_label, id="confirm_yes", variant=self.confirm_variant)
 
     @on(Button.Pressed, "#confirm_no")
     def _no(self) -> None:
@@ -446,6 +456,8 @@ class MainScreen(Screen):
                         yield Static("Lịch sử hoạt động", classes="page_title")
                         with Horizontal(classes="form_row"):
                             yield Button("Làm mới", id="audit_refresh", variant="default")
+                            yield Button("Hoàn tác lần ghi cuối", id="audit_undo", variant="warning")
+                        yield Static("", id="audit_status")
                         yield DataTable(id="audit_table", cursor_type="row")
                 with TabPane("Cài đặt", id="tab_settings"):
                     with VerticalScroll(id="settings_scroll"):
@@ -467,8 +479,10 @@ class MainScreen(Screen):
                             yield Label("Preflight ping", classes="switch_label")
                             yield Switch(value=True, id="set_stream")
                             yield Label("Streaming (SSE)", classes="switch_label")
-                            yield Label("Max output tokens", classes="field_label")
+                            yield Label("Max tokens", classes="field_label")
                             yield Input(id="set_max_output_tokens", value="16384")
+                            yield Label("Timezone", classes="field_label")
+                            yield Input(id="set_timezone", value="UTC")
                         yield Static("Decision model — Respan Span-01 Lite (Pollinations)", classes="section_heading")
                         yield Static(
                             "Model cố định: respan/span-01-lite · Base URL: https://gen.pollinations.ai/v1 · chỉ cần API key.",
@@ -650,6 +664,7 @@ class MainScreen(Screen):
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
         self.query_one("#set_stream", Switch).value = bool(cfg.get("stream", True))
         self.query_one("#set_max_output_tokens", Input).value = str(cfg.get("max_output_tokens", 16384))
+        self.query_one("#set_timezone", Input).value = config.resolve_timezone_name(self.conn)
         dec = _load_decision_config()
         dec_enabled = str(dec.get("enabled", "auto")).strip().lower() not in {"0", "false", "no", "off", "disabled"}
         self.query_one("#set_decision_enabled", Switch).value = dec_enabled
@@ -712,6 +727,8 @@ class MainScreen(Screen):
             await self._run_doctor()
         elif bid == "set_reindex":
             await self._reindex()
+        elif bid == "audit_undo":
+            self._confirm_undo()
         elif bid == "audit_refresh":
             self._refresh_audit()
 
@@ -1000,12 +1017,18 @@ class MainScreen(Screen):
             self._set_status("#set_status", "Max output tokens phải là số nguyên dương.", "#f0c674")
             return
         try:
+            timezone_name = config.validate_timezone(self.query_one("#set_timezone", Input).value.strip())
+        except ValueError as exc:
+            self._set_status("#set_status", f"Timezone không hợp lệ: {exc}", "#f0c674")
+            return
+        try:
             _save_llm_config(base, model, key)
             _save_decision_config(decision_enabled, decision_key)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
                 config.set_setting(self.conn, "llm.stream", bool(self.query_one("#set_stream", Switch).value))
                 config.set_setting(self.conn, "llm.max_output_tokens", max_output_tokens)
+                config.set_setting(self.conn, "timezone", timezone_name)
             self._load_settings()
             self._refresh_all()
             self._set_status("#set_status", "Đã lưu cài đặt.", "#3fb950")
@@ -1065,6 +1088,39 @@ class MainScreen(Screen):
         finally:
             self._busy = False
             button.disabled = False
+
+    def _confirm_undo(self) -> None:
+        def callback(ok: bool | None) -> None:
+            if ok:
+                self.run_worker(self._do_undo(), exclusive=True)
+
+        self.app.push_screen(
+            ConfirmScreen(
+                "Hoàn tác lần ghi nhớ gần nhất? Fact/summary tạo mới sẽ bị xoá và fact bị supersede sẽ được khôi phục.",
+                confirm_label="Hoàn tác",
+                confirm_variant="warning",
+            ),
+            callback,
+        )
+
+    async def _do_undo(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        self._set_status("#audit_status", "Đang hoàn tác lần ghi gần nhất…", "#58a6ff")
+        try:
+            res = await asyncio.to_thread(_worker_undo, self.db_path)
+            self._refresh_all()
+            self._set_status(
+                "#audit_status",
+                f"Đã hoàn tác op #{res.get('op_id')}: xoá {res.get('deleted_facts', 0)} facts, "
+                f"{res.get('deleted_summaries', 0)} summaries; khôi phục {res.get('restored_facts', 0)} facts.",
+                "#3fb950",
+            )
+        except Exception as exc:
+            self._set_status("#audit_status", f"Lỗi hoàn tác: {exc}", "#f85149")
+        finally:
+            self._busy = False
 
     async def _reindex(self) -> None:
         if self._busy:

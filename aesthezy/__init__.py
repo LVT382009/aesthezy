@@ -13,6 +13,7 @@ from .retain import retain as _retain
 from .trust import review_approve as _review_approve
 from .trust import review_list as _review_list
 from .trust import review_reject as _review_reject
+from .undo import undo_last as _undo_last
 
 __version__ = "0.1.0"
 __all__ = ["Memory", "RetainError", "__version__"]
@@ -53,6 +54,10 @@ class Memory:
     def forget(self, **kwargs: Any) -> dict[str, Any]:
         kwargs.setdefault("bank_id", self.bank)
         return _forget(self.conn, self.path, **kwargs)
+
+    def undo(self, **kwargs: Any) -> dict[str, Any]:
+        kwargs.setdefault("bank_id", self.bank)
+        return _undo_last(self.conn, **kwargs)
 
     def pin(self, fact_id: int, pinned: bool = True) -> dict[str, Any]:
         return _pin(self.conn, fact_id, pinned=pinned)

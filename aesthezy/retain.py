@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import config, db, index, trust
+from . import config, db, index, trust, undo
 from .embed import get_embedder
 from .llm import LLMClient, LLMError
 from .redact import redact_obj, redact_text
@@ -72,7 +72,7 @@ def _default_trust(actor: str, kind: str) -> str:
     return "trusted"
 
 
-def normalize_messages(payload: Any, defaults: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def normalize_messages(payload: Any, defaults: dict[str, Any] | None = None, tz: Any = None) -> list[dict[str, Any]]:
     defaults = defaults or {}
     if isinstance(payload, (str, dict)):
         payload = [payload]
@@ -96,7 +96,7 @@ def normalize_messages(payload: Any, defaults: dict[str, Any] | None = None) -> 
         trust_level = item.get("trust") or defaults.get("trust") or _default_trust(actor, kind)
         if trust_level not in ("trusted", "untrusted", "quarantined"):
             trust_level = _default_trust(actor, kind)
-        ts = db.parse_ts(item.get("ts", defaults.get("ts")))
+        ts = db.parse_ts(item.get("ts", defaults.get("ts")), tz=tz)
         session_id = item.get("session_id", defaults.get("session_id"))
         out.append(
             {
@@ -441,7 +441,8 @@ def retain(
             "Configure llm.base_url + llm.model (+ llm.api_key) in ~/.aesthezy/config.json "
             "or env AESTHEZY_LLM_BASE_URL / AESTHEZY_LLM_MODEL / AESTHEZY_LLM_API_KEY."
         )
-    messages = normalize_messages(payload, defaults)
+    tz = config.get_timezone(conn)
+    messages = normalize_messages(payload, defaults, tz=tz)
     if not messages:
         raise RetainError("no non-empty messages to retain")
 
@@ -503,7 +504,7 @@ def retain(
             conn, bank_id, embedder, group, max_facts=existing_max_facts, max_summaries=existing_max_summaries
         )
         try:
-            result = summarize_messages(llm, group, categories, max_input_tokens=max_input_tokens, existing=existing)
+            result = summarize_messages(llm, group, categories, max_input_tokens=max_input_tokens, existing=existing, tz=tz)
         except LLMError as exc:
             raise RetainError(str(exc)) from exc
         except Exception as exc:
@@ -518,6 +519,8 @@ def retain(
     superseded_fact_ids: list[int] = []
     skipped_fact_ids: list[int] = []
     source_ids_all: list[int] = []
+    before_state = undo.snapshot_bank(conn, bank_id)
+    retain_op_id: int | None = None
     with conn:
         db.ensure_bank(conn, bank_id)
         for group, result in zip(groups, extractions):
@@ -1022,6 +1025,7 @@ def retain(
                 target_id=summary_id,
                 detail={"facts": group_fact_ids, "sources": group_sources, "category": summary_category},
             )
+        retain_op_id = undo.record_retain_op(conn, bank_id, before_state, now)
 
     return {
         "skipped": False,
@@ -1032,6 +1036,7 @@ def retain(
         "superseded_fact_ids": superseded_fact_ids,
         "skipped_fact_ids": skipped_fact_ids,
         "sources": source_ids_all,
+        "retain_op_id": retain_op_id,
     }
 
 

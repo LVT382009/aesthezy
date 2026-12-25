@@ -168,9 +168,10 @@ def summarize_messages(
     categories: list[str],
     max_input_tokens: int = 6000,
     existing: list[dict[str, Any]] | None = None,
+    tz: Any = None,
 ) -> dict[str, Any]:
     system = build_system_prompt(categories)
     user = build_user_prompt(messages, max_input_tokens=max_input_tokens, existing=existing)
     raw = llm.chat_json(system, user)
     source_text = "\n".join(str(m.get("text") or "") for m in messages)
-    return validate_extraction(raw, categories, source_text=source_text)
+    return validate_extraction(raw, categories, source_text=source_text, tz=tz)
