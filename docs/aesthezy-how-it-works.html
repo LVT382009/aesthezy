@@ -1,0 +1,2563 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aesthezy: trí nhớ cho AI agent, gọn trong một tệp</title>
+  <style>
+    /* capy:page:start */
+/* Standalone page base stylesheet (inlined by scripts/inline.mjs).
+   Colors resolve from the viewer's theme variables first, then default light/dark tokens via light-dark(). */
+
+:root {
+  color-scheme: light dark;
+
+  --bg: var(--capy-bg, light-dark(#ffffff, #09090a));
+  --panel: var(--capy-panel, light-dark(#f6f6f8, #121213));
+  --card: var(--capy-card, light-dark(#ffffff, #18181a));
+  --card-hover: var(--capy-card-hover, light-dark(#f4f4f6, #1f1f20));
+  --popover: var(--capy-popover, light-dark(#ffffff, #222223));
+  --secondary: var(--capy-secondary, light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.08)));
+  --section: var(--capy-section, light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.04)));
+  --popover-hover: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.065));
+  --input: var(--capy-input, var(--card));
+  --button: var(--capy-button, light-dark(#ffffff, rgba(255, 255, 255, 0.07)));
+  --button-hover: var(--capy-button-hover, light-dark(#f4f4f6, rgba(255, 255, 255, 0.1)));
+  --fill-strong: light-dark(#e1e1e3, #353537);
+  --overlay: light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.65));
+
+  --text: var(--capy-text, light-dark(#18181b, #ebebec));
+  --muted-1: var(--capy-muted-foreground-1, light-dark(#626268, #a3a3a6));
+  --muted-2: var(--capy-muted-foreground-2, light-dark(#76767c, #8e8e93));
+  --muted-3: var(--capy-muted-foreground-3, light-dark(#a4a4a8, #5d5d60));
+  --icon-muted: var(--capy-icon-muted, light-dark(#8d8d91, #5f5f62));
+
+  --border-1: var(--capy-border-1, light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.09)));
+  --border-2: var(--capy-border-2, light-dark(rgba(0, 0, 0, 0.13), rgba(255, 255, 255, 0.14)));
+  --border-3: var(--capy-border-3, light-dark(rgba(0, 0, 0, 0.19), rgba(255, 255, 255, 0.2)));
+
+  --primary: var(--capy-primary, light-dark(#3b5de8, #456af6));
+  --primary-ink: var(--capy-primary-ink, light-dark(#3550d6, #7699fb));
+  --primary-text: var(--capy-primary-text, #ffffff);
+  --primary-soft: color-mix(in srgb, var(--primary) 10%, transparent);
+  --ring: var(--primary);
+  --destructive: var(--capy-destructive, light-dark(#c7332f, #e5534b));
+  --success: var(--capy-success, light-dark(#1f9d3a, #3fb950));
+  --warning: var(--capy-warning-fg, light-dark(#946900, #e8c547));
+  --warning-fg: var(--warning);
+  --destructive-soft: color-mix(in srgb, var(--destructive) 18%, transparent);
+  --info: var(--capy-info, light-dark(#0b7fe0, #4aa3f5));
+
+  --chart-1: var(--capy-chart-1, var(--primary));
+  --chart-2: var(--capy-chart-2, light-dark(#c9c9cf, #5a5a64));
+  --chart-grid: var(--border-1);
+
+  --sh-plate: 0 1px 2px light-dark(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.3));
+  --sh-card:
+    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.07)),
+    0 1px 2px light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.3));
+  --sh-overlay:
+    0 0 0 0.5px var(--border-2), 0 8px 24px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.5));
+
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-card: 10px;
+  --radius-panel: 10px;
+
+  --font-sans:
+    Inter, "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial,
+    sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.6;
+  font-weight: 450;
+  font-feature-settings: "cv01", "cv05", "cv08", "ss03";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 560;
+  text-wrap: balance;
+}
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+a {
+  color: var(--primary-ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+a:hover {
+  text-decoration-color: currentColor;
+}
+strong,
+b {
+  font-weight: 560;
+}
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+img,
+svg,
+video {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+::selection {
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--muted-1);
+}
+
+/* Charts drawn by chart.js; sit directly on the page canvas. */
+.chart {
+  padding: 8px 0 4px;
+}
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 18px;
+}
+.chart-head h3 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+.chart-head p {
+  font-size: 13.5px;
+  color: var(--muted-2);
+}
+.chart .plot {
+  font-size: 12px;
+}
+.chart svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.chart .grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.chart .zero {
+  stroke: var(--border-2);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.chart .axis {
+  fill: var(--muted-2);
+  font-family: var(--font-sans);
+  font-size: 1em;
+  font-variant-numeric: tabular-nums;
+}
+.chart .legend {
+  fill: var(--muted-1);
+  font-family: var(--font-sans);
+  font-size: 1em;
+}
+.chart .bar {
+  fill: var(--chart-2);
+}
+.chart .bar.hot {
+  fill: var(--chart-1);
+}
+.chart .line {
+  fill: none;
+  stroke: var(--chart-1);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart .line.muted {
+  stroke: var(--chart-2);
+}
+.chart .area {
+  fill: color-mix(in srgb, var(--chart-1) 10%, transparent);
+}
+.chart .dot {
+  fill: var(--chart-1);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.chart .label {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 1em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.chart .label.muted {
+  fill: light-dark(#525259, #c4c4ca);
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Capy page stylesheet: documents, reports, dashboards, comparisons. Goes under style.css in the same <style>. */
+
+.page {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 56px 40px 96px;
+}
+.page.wide {
+  max-width: 1200px;
+}
+.prose,
+.doc-head,
+.page > p,
+.page > ul,
+.page > ol,
+section > p,
+section > ul,
+section > ol,
+section > h2,
+section > h3,
+section > .intro {
+  max-width: 680px;
+}
+
+.doc-head {
+  margin: 0 0 48px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--border-1);
+}
+.doc-head:has(+ .contents),
+.doc-head:has(+ .stats),
+.doc-head:has(+ section > .stats:first-child) {
+  margin-bottom: 28px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.kicker {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--muted-1);
+}
+.title {
+  font-size: 38px;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  max-width: 24ch;
+}
+.lede {
+  margin-top: 16px;
+  font-size: 18px;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  color: var(--muted-1);
+}
+.lede strong {
+  color: var(--text);
+  font-weight: 500;
+}
+.byline {
+  margin-top: 18px;
+  font-size: 13.5px;
+  color: var(--muted-2);
+}
+
+section {
+  margin-top: 56px;
+  scroll-margin-top: 28px;
+}
+.doc-head + section,
+.contents + section {
+  margin-top: 0;
+}
+section > h2,
+.h2 {
+  font-size: 24px;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+}
+section > h2 + *,
+.h2 + * {
+  margin-top: 14px;
+}
+.intro,
+section > .lede {
+  margin-top: 10px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--muted-1);
+}
+h3 {
+  font-size: 17px;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  margin: 32px 0 0;
+  scroll-margin-top: 28px;
+}
+h3 + * {
+  margin-top: 8px;
+}
+section > p + p,
+.prose > p + p,
+section > :is(ul, ol, pre, blockquote) + p {
+  margin-top: 16px;
+}
+section ul,
+section ol,
+.prose ul,
+.prose ol {
+  margin: 16px 0 0;
+  padding-left: 1.3em;
+}
+section li + li,
+.prose li + li {
+  margin-top: 8px;
+}
+li::marker {
+  color: var(--muted-3);
+}
+section > * + .block,
+.block + * {
+  margin-top: 32px;
+}
+.block {
+  margin-top: 32px;
+}
+
+:not(pre) > code {
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--secondary);
+  font-size: 0.86em;
+}
+pre {
+  margin: 20px 0 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-1);
+  background: var(--panel);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+blockquote {
+  margin: 24px 0 0;
+  padding: 0 0 0 20px;
+  border-left: 2px solid var(--border-2);
+  color: var(--muted-1);
+  font-size: 17px;
+}
+hr {
+  margin: 44px 0;
+  border: 0;
+  border-top: 1px solid var(--border-1);
+}
+
+.contents {
+  max-width: 680px;
+  margin: 0 0 48px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--border-1);
+}
+.doc-head + .contents {
+  margin-top: 0;
+}
+.contents ol {
+  list-style: none;
+  margin: 0;
+  padding: 12px 0;
+  columns: 2;
+  column-gap: 48px;
+  counter-reset: c;
+}
+.contents li {
+  break-inside: avoid;
+  counter-increment: c;
+}
+.contents a {
+  display: flex;
+  gap: 14px;
+  padding: 5px 0;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--muted-1);
+  text-decoration: none;
+}
+.contents a::before {
+  content: counter(c, decimal-leading-zero);
+  flex: none;
+  color: var(--muted-3);
+  font-variant-numeric: tabular-nums;
+}
+.contents a:hover {
+  color: var(--text);
+}
+
+.cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 28px 44px;
+}
+.cols.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cols.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cols.four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.col {
+  min-width: 0;
+}
+.col > h3 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+.col > p {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted-1);
+}
+.col > * + * {
+  margin-top: 6px;
+}
+
+.card {
+  padding: 20px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-1);
+  background: var(--panel);
+}
+.card > h3 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+.card > p {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted-1);
+}
+.card > * + * {
+  margin-top: 6px;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
+.cards.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.note {
+  max-width: 680px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted-1);
+}
+.note > strong:first-child {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text);
+  font-weight: 560;
+}
+.note[data-kind="warning"] > strong:first-child {
+  color: var(--warning);
+}
+.note[data-kind="danger"] > strong:first-child {
+  color: var(--destructive);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 24px 32px;
+  padding: 22px 0;
+  border-top: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--border-1);
+}
+.stat {
+  min-width: 0;
+}
+.stat .label {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--muted-1);
+}
+.stat .value {
+  margin-top: 8px;
+  font-size: 36px;
+  line-height: 1.05;
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.stat .value small,
+.stat .value .unit {
+  margin-left: 0;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--muted-1);
+}
+.stat .delta {
+  margin-top: 8px;
+  font-size: 13.5px;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+.good,
+.up,
+.compare td.good,
+.compare td.up {
+  color: var(--success);
+}
+.bad,
+.down,
+.compare td.bad,
+.compare td.down {
+  color: var(--destructive);
+}
+
+.table {
+  overflow-x: auto;
+}
+.table.card {
+  padding: 8px 20px 4px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.45;
+}
+th {
+  padding: 12px 16px 10px 0;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted-1);
+  border-bottom: 1px solid var(--border-2);
+  white-space: nowrap;
+}
+td {
+  padding: 13px 16px 13px 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-1);
+}
+tr:last-child td {
+  border-bottom: 0;
+}
+th:last-child,
+td:last-child {
+  padding-right: 0;
+}
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+td .sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted-2);
+}
+td.lead {
+  font-weight: 500;
+}
+.caption,
+figcaption {
+  margin-top: 12px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted-2);
+}
+
+.compare th.pick,
+.compare td.pick {
+  color: var(--text);
+}
+.compare th.pick {
+  color: var(--primary-ink);
+}
+.compare td {
+  color: var(--muted-1);
+}
+.compare td.lead {
+  color: var(--text);
+}
+
+figure {
+  margin: 0;
+}
+.diagram {
+  padding: 8px 0;
+  overflow-x: auto;
+}
+.diagram .node {
+  fill: var(--panel);
+  stroke: var(--border-3);
+  stroke-width: 1;
+}
+.diagram .node.hot {
+  stroke: var(--primary);
+}
+.diagram .node.warn {
+  stroke: var(--warning);
+}
+.diagram .node.danger {
+  stroke: var(--destructive);
+}
+.diagram .edge {
+  fill: none;
+  stroke: var(--muted-3);
+  stroke-width: 1.25;
+}
+.diagram .edge.hot {
+  stroke: var(--primary);
+}
+.diagram .edge.warn {
+  stroke: var(--warning);
+}
+.diagram .edge.danger {
+  stroke: var(--destructive);
+}
+.diagram .arrow {
+  fill: var(--muted-3);
+}
+.diagram .arrow.hot {
+  fill: var(--primary);
+}
+.diagram .arrow.warn {
+  fill: var(--warning);
+}
+.diagram .arrow.danger {
+  fill: var(--destructive);
+}
+.diagram .t {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+}
+.diagram .s {
+  fill: var(--muted-1);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.shot img {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border-1);
+}
+.shot-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.shot-zoom {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+dialog.lightbox {
+  max-width: min(94vw, 1320px);
+  max-height: 92vh;
+  padding: 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--sh-overlay);
+}
+dialog.lightbox::backdrop {
+  background: var(--overlay);
+}
+dialog.lightbox img {
+  max-height: 82vh;
+  width: auto;
+  margin: 0 auto;
+  border-radius: 6px;
+}
+.on-dark {
+  display: none;
+}
+:root[data-theme="dark"] .on-light {
+  display: none;
+}
+:root[data-theme="dark"] .on-dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .on-light {
+    display: none;
+  }
+  :root:not([data-theme]) .on-dark {
+    display: block;
+  }
+}
+
+.tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border-1);
+  background: var(--section);
+}
+.tabs button {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-1);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    background var(--duration-fast);
+}
+.tabs button:hover {
+  color: var(--text);
+}
+.tabs button[aria-selected="true"],
+.tabs button[aria-pressed="true"],
+.tabs button.active {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--sh-plate);
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.timeline li {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 4px 24px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border-1);
+}
+.timeline li:last-child {
+  border-bottom: 1px solid var(--border-1);
+}
+.timeline .when {
+  font-size: 14px;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+.timeline .what {
+  font-weight: 560;
+}
+.timeline .detail {
+  grid-column: 2;
+  font-size: 15px;
+  color: var(--muted-1);
+}
+.timeline li[data-state="current"] .when {
+  color: var(--primary-ink);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--muted-1);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+  vertical-align: 2px;
+}
+.badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--badge-dot, var(--muted-3));
+}
+.badge[data-color="accent"] {
+  --badge-dot: var(--primary);
+}
+.badge[data-color="success"] {
+  --badge-dot: var(--success);
+}
+.badge[data-color="warning"] {
+  --badge-dot: var(--warning);
+}
+.badge[data-color="danger"] {
+  --badge-dot: var(--destructive);
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow:
+    0 0 0 0.5px var(--border-2),
+    0 1px 0 var(--border-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.footnotes {
+  max-width: 680px;
+  margin-top: 56px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted-2);
+}
+.page > footer {
+  max-width: 680px;
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-1);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted-2);
+}
+.footnotes ol {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.footnotes li + li {
+  margin-top: 6px;
+}
+sup {
+  line-height: 0;
+  font-size: 11px;
+}
+sup a {
+  text-decoration: none;
+  padding: 0 1px;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 32px;
+}
+
+@media (max-width: 900px) {
+  .cols.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .page {
+    padding: 40px 20px 80px;
+  }
+  .doc-head {
+    margin-bottom: 40px;
+  }
+  .title {
+    font-size: 32px;
+    letter-spacing: -0.03em;
+  }
+  .lede {
+    font-size: 17px;
+  }
+  section {
+    margin-top: 48px;
+  }
+  section > h2,
+  .h2 {
+    font-size: 22px;
+  }
+  .contents {
+    display: none;
+  }
+  .split,
+  .shot-pair,
+  .cols.two,
+  .cols.three,
+  .cols.four,
+  .cards.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 16px;
+    padding: 18px 0;
+  }
+  .stat .value {
+    font-size: 28px;
+  }
+  .card {
+    padding: 16px;
+  }
+  .table.card {
+    padding: 4px 16px;
+  }
+  .timeline li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .timeline .detail {
+    grid-column: 1;
+  }
+}
+
+@media print {
+  :root {
+    color-scheme: light;
+  }
+  html,
+  body {
+    background: #fff;
+  }
+  .page {
+    max-width: none;
+    padding: 0;
+  }
+  .stats,
+  .chart,
+  .diagram,
+  .note,
+  .card,
+  pre {
+    break-inside: avoid;
+  }
+  section > h2,
+  h3 {
+    break-after: avoid;
+  }
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 9pt;
+    color: #555;
+  }
+  @page {
+    margin: 0.75in;
+  }
+}
+/* capy:page:end */
+
+    /* ===== Aesthezy infographic layer ===== */
+    :root {
+      --l-retain: light-dark(#2563eb, #6b9bff);
+      --l-store: light-dark(#7c3aed, #b18cff);
+      --l-recall: light-dark(#0b7f66, #3ecfae);
+      --l-trust: light-dark(#a15c07, #e8b04a);
+      --l-forget: light-dark(#c7332f, #f0716a);
+      --l-retain-soft: light-dark(rgba(37, 99, 235, 0.09), rgba(107, 155, 255, 0.15));
+      --l-store-soft: light-dark(rgba(124, 58, 237, 0.09), rgba(177, 140, 255, 0.15));
+      --l-recall-soft: light-dark(rgba(11, 127, 102, 0.09), rgba(62, 207, 174, 0.14));
+      --l-trust-soft: light-dark(rgba(161, 92, 7, 0.09), rgba(232, 176, 74, 0.14));
+      --l-forget-soft: light-dark(rgba(199, 51, 47, 0.09), rgba(240, 113, 106, 0.14));
+      --paper: light-dark(#fbf9f4, #151517);
+    }
+    [data-layer="retain"] { --layer: var(--l-retain); --layer-soft: var(--l-retain-soft); }
+    [data-layer="store"] { --layer: var(--l-store); --layer-soft: var(--l-store-soft); }
+    [data-layer="recall"] { --layer: var(--l-recall); --layer-soft: var(--l-recall-soft); }
+    [data-layer="trust"] { --layer: var(--l-trust); --layer-soft: var(--l-trust-soft); }
+    [data-layer="forget"] { --layer: var(--l-forget); --layer-soft: var(--l-forget-soft); }
+
+    .layer-tag {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 560;
+      letter-spacing: 0.01em;
+      color: var(--layer, var(--muted-1));
+    }
+    .layer-tag::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      flex: none;
+    }
+    .stats + .contents {
+      margin-top: 0;
+      border-top: 0;
+    }
+    .layer-legend {
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      margin: 14px 0 0;
+      padding: 0;
+      font-size: 13px;
+      color: var(--muted-1);
+    }
+    .layer-legend li {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0;
+    }
+    .layer-legend li::before {
+      content: "";
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--layer);
+    }
+
+    /* Shared SVG markers and diagram primitives */
+    .svg-defs {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+    }
+    .arrow { fill: var(--muted-3); }
+    .arrow.retain { fill: var(--l-retain); }
+    .arrow.store { fill: var(--l-store); }
+    .arrow.recall { fill: var(--l-recall); }
+    .arrow.trust { fill: var(--l-trust); }
+    .arrow.forget { fill: var(--l-forget); }
+
+    .diagram svg {
+      width: 100%;
+      height: auto;
+      min-width: 760px;
+    }
+    .diagram.small { max-width: 680px; }
+    .diagram.small svg { min-width: 520px; }
+    .diagram .node {
+      fill: var(--panel);
+      stroke: var(--border-3);
+      stroke-width: 1.25;
+    }
+    .diagram .node[data-layer] {
+      fill: var(--layer-soft);
+      stroke: var(--layer);
+    }
+    .diagram .node.ghost {
+      fill: transparent;
+      stroke-dasharray: 4 4;
+    }
+    .diagram .node.ghost[data-layer] { stroke: var(--layer); }
+    .diagram .strip[data-layer] { fill: var(--layer); }
+    .diagram .foot[data-layer] { fill: var(--layer-soft); }
+    .diagram .pill {
+      fill: var(--panel);
+      stroke: var(--border-2);
+      stroke-width: 1;
+    }
+    .diagram .pill[data-layer] {
+      fill: var(--layer-soft);
+      stroke: var(--layer);
+    }
+    .diagram .rule { stroke: var(--border-1); stroke-width: 1; }
+    .diagram .axis { stroke: var(--border-2); stroke-width: 1; }
+    .diagram .edge {
+      fill: none;
+      stroke: var(--muted-3);
+      stroke-width: 1.5;
+    }
+    .diagram .edge[data-layer] { stroke: var(--layer); }
+    .diagram .edge.dashed { stroke-dasharray: 5 4; }
+    .diagram .num-bg {
+      fill: var(--panel);
+      stroke: var(--border-3);
+      stroke-width: 1.25;
+    }
+    .diagram .num-bg[data-layer] {
+      fill: var(--layer-soft);
+      stroke: var(--layer);
+    }
+    .diagram .num-t {
+      fill: var(--layer, var(--text));
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .diagram .t[data-layer] { fill: var(--layer); }
+    .diagram .t.big { font-size: 14.5px; font-weight: 600; }
+    .diagram .s.sm { font-size: 11px; }
+    .diagram .hl {
+      fill: var(--layer, var(--text));
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .diagram .pill-t {
+      fill: var(--text);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+    .diagram .lbl {
+      fill: var(--muted-2);
+      font-family: var(--font-sans);
+      font-size: 11px;
+    }
+
+    /* Paper cards, chat, facts, packets */
+    .paper {
+      position: relative;
+      min-width: 0;
+      padding: 18px 20px;
+      border: 1px solid var(--border-2);
+      border-top: 3px solid var(--layer, var(--border-3));
+      border-radius: 10px;
+      background: var(--paper);
+    }
+    .paper-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      margin-bottom: 12px;
+    }
+    .paper-head h3,
+    .paper-head h4 {
+      margin: 0;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+    .paper-sub {
+      font-size: 12.5px;
+      color: var(--muted-2);
+    }
+    .paper-label {
+      margin: 14px 0 4px;
+      font-size: 12px;
+      font-weight: 560;
+      color: var(--muted-2);
+    }
+    .chat { display: grid; gap: 10px; }
+    .msg {
+      padding: 10px 14px;
+      border: 1px solid var(--border-1);
+      border-radius: 10px;
+      background: var(--panel);
+      font-size: 14.5px;
+      line-height: 1.55;
+    }
+    .msg .who {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+      font-size: 12px;
+      color: var(--muted-2);
+    }
+    .msg .who::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--who, var(--muted-3));
+    }
+    .msg.user { --who: var(--l-retain); }
+    .msg.assistant { --who: var(--l-store); }
+    .redact {
+      padding: 0 4px;
+      border-radius: 3px;
+      background: var(--l-forget-soft);
+      color: var(--l-forget);
+      text-decoration: line-through;
+      text-decoration-thickness: 1px;
+    }
+    .redacted {
+      padding: 0 4px;
+      border-radius: 3px;
+      background: var(--l-trust-soft);
+      color: var(--l-trust);
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+    }
+    .redact-line {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border-1);
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--muted-1);
+    }
+    .fact-list {
+      list-style: none;
+      margin: 10px 0 0;
+      padding: 0;
+    }
+    .fact-list li {
+      display: grid;
+      grid-template-columns: 46px minmax(0, 1fr);
+      gap: 2px 12px;
+      margin: 0;
+      padding: 9px 0;
+      border-top: 1px solid var(--border-1);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .fact-list li + li { margin-top: 0; }
+    .fact-list .fid {
+      padding-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--l-retain);
+    }
+    .fact-list .ftag {
+      display: block;
+      margin-bottom: 1px;
+      font-size: 11.5px;
+      color: var(--muted-2);
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px 18px;
+      margin: 14px 0 0;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-1);
+    }
+    .meta-grid div { min-width: 0; }
+    .meta-grid dt {
+      font-size: 11.5px;
+      color: var(--muted-2);
+    }
+    .meta-grid dd {
+      margin: 2px 0 0;
+      font-size: 13px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .path {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: var(--muted-1);
+    }
+    .path span {
+      padding: 3px 9px;
+      border: 1px solid var(--border-2);
+      border-radius: 999px;
+      background: var(--panel);
+      line-height: 1.35;
+    }
+    .path .op {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--muted-3);
+    }
+    .packet-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .packet-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .packet-list li {
+      margin: 0;
+      padding: 10px 0;
+      border-top: 1px solid var(--border-1);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .packet-list li + li { margin-top: 0; }
+    .packet-list li:first-child {
+      border-top: 0;
+      padding-top: 0;
+    }
+    .cite {
+      margin: 0 0 3px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--muted-2);
+      overflow-wrap: anywhere;
+    }
+    .answer {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border: 1px solid color-mix(in srgb, var(--l-recall) 40%, transparent);
+      border-radius: 8px;
+      background: var(--l-recall-soft);
+      font-size: 14.5px;
+      line-height: 1.55;
+    }
+    .answer .cite { color: var(--muted-1); }
+
+    /* Numbered steps */
+    .page .steps {
+      list-style: none;
+      margin: 22px 0 0;
+      padding: 0;
+      max-width: 760px;
+      counter-reset: step;
+    }
+    .steps li {
+      counter-increment: step;
+      position: relative;
+      margin: 0;
+      padding: 0 0 18px 44px;
+    }
+    .steps li + li { margin-top: 0; }
+    .steps li::before {
+      content: counter(step);
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: var(--layer-soft);
+      color: var(--layer);
+      border: 1px solid var(--layer);
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .steps li::after {
+      content: "";
+      position: absolute;
+      left: 14px;
+      top: 31px;
+      bottom: 3px;
+      width: 1px;
+      background: var(--border-1);
+    }
+    .steps li:last-child { padding-bottom: 0; }
+    .steps li:last-child::after { display: none; }
+    .steps li strong {
+      display: block;
+      margin-bottom: 2px;
+      font-weight: 560;
+      color: var(--text);
+    }
+    .steps li p {
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--muted-1);
+    }
+
+    /* Categories and drawers */
+    .cats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .cat {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+      padding: 5px 11px;
+      border: 1px solid var(--border-2);
+      border-radius: 999px;
+      background: var(--panel);
+      font-size: 13px;
+      line-height: 1.3;
+    }
+    .cat code {
+      padding: 0;
+      background: none;
+      font-size: 12.5px;
+      color: var(--l-store);
+    }
+    .cat span {
+      font-size: 12.5px;
+      color: var(--muted-1);
+    }
+    .drawers {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+    }
+    .drawer {
+      padding: 10px 12px;
+      border: 1px solid var(--border-1);
+      border-top: 2px solid var(--layer, var(--border-3));
+      border-radius: 6px;
+      background: var(--panel);
+    }
+    .drawer code {
+      display: block;
+      padding: 0;
+      background: none;
+      font-size: 12.5px;
+      color: var(--layer, var(--text));
+    }
+    .drawer span {
+      display: block;
+      margin-top: 3px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--muted-1);
+    }
+
+    /* Trust levels and formula */
+    .levels {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 22px 28px;
+    }
+    .level {
+      border-top: 2px solid var(--layer);
+      padding-top: 12px;
+    }
+    .level h4 {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+    }
+    .level h4::before {
+      content: "";
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--layer);
+      flex: none;
+    }
+    .level p {
+      margin-top: 6px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted-1);
+    }
+    .formula {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 14px;
+      font-size: 13.5px;
+      color: var(--muted-1);
+    }
+    .formula .chip {
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--layer-soft);
+      color: var(--layer);
+      font-size: 12.5px;
+      font-weight: 560;
+    }
+    .formula .op { color: var(--muted-2); }
+    .formula .res { font-weight: 560; }
+
+    /* Storyboard */
+    .story { display: grid; gap: 16px; }
+    .story-step {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+    .story-num {
+      width: 30px;
+      height: 30px;
+      margin-top: 2px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: var(--layer-soft);
+      color: var(--layer);
+      border: 1px solid var(--layer);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    /* Checklists */
+    .checklist {
+      list-style: none;
+      margin: 12px 0 0;
+      padding: 0;
+    }
+    .checklist li {
+      position: relative;
+      margin: 0;
+      padding: 7px 0 7px 26px;
+      border-top: 1px solid var(--border-1);
+      font-size: 14.5px;
+      line-height: 1.5;
+    }
+    .checklist li:first-child { border-top: 0; }
+    .checklist li + li { margin-top: 0; }
+    .checklist li::before {
+      position: absolute;
+      left: 0;
+      top: 7px;
+      font-weight: 600;
+    }
+    .checklist.yes li::before { content: "✓"; color: var(--l-recall); }
+    .checklist.no li::before { content: "✕"; color: var(--l-forget); }
+
+    .table td.no strong { color: var(--text); }
+    .table td.no strong::before {
+      content: "✕ ";
+      color: var(--l-forget);
+      font-weight: 600;
+    }
+    .table td.yes strong::before {
+      content: "✓ ";
+      color: var(--l-store);
+      font-weight: 600;
+    }
+    .table td.yes strong,
+    .table td.no strong { font-weight: 560; }
+
+    .status-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+    .scroll-hint {
+      display: none;
+      margin: 0 0 6px;
+      font-size: 12.5px;
+      color: var(--muted-2);
+    }
+    .table td.nowrap { white-space: nowrap; }
+
+    @media (max-width: 760px) {
+      .scroll-hint { display: block; }
+      .levels { grid-template-columns: minmax(0, 1fr); }
+      .story-step { grid-template-columns: 26px minmax(0, 1fr); gap: 10px; }
+      .story-num { width: 26px; height: 26px; font-size: 12px; }
+      .paper { padding: 16px; }
+    }
+    @media print {
+      .contents { display: none; }
+      .diagram { overflow: visible; }
+      .diagram svg,
+      .diagram.small svg { min-width: 0; width: 100%; }
+      .paper,
+      .drawer,
+      .level,
+      .steps li,
+      .story-step,
+      .diagram,
+      .layer-legend { break-inside: avoid; }
+      .layer-tag { break-after: avoid; }
+      @page { size: A4; margin: 12mm 12mm 14mm; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow" d="M0,1 L9,5 L0,9 Z"/></marker>
+      <marker id="arr-retain" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow retain" d="M0,1 L9,5 L0,9 Z"/></marker>
+      <marker id="arr-store" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow store" d="M0,1 L9,5 L0,9 Z"/></marker>
+      <marker id="arr-recall" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow recall" d="M0,1 L9,5 L0,9 Z"/></marker>
+      <marker id="arr-trust" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow trust" d="M0,1 L9,5 L0,9 Z"/></marker>
+      <marker id="arr-forget" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow forget" d="M0,1 L9,5 L0,9 Z"/></marker>
+    </defs>
+  </svg>
+
+  <main class="page">
+    <header class="doc-head">
+      <p class="kicker">Aesthezy v0.1 · Kế hoạch sản phẩm <span class="badge" data-color="success">Đã build v0.1.0</span></p>
+      <h1 class="title">Aesthezy: trí nhớ cho AI agent, gọn trong một tệp</h1>
+      <p class="lede">Aesthezy là hệ thống trí nhớ <strong>local-first</strong> cho AI agent: mọi thứ nằm trong <strong>một tệp SQLite</strong> duy nhất trên máy bạn, chi phí <strong>$0</strong>, và không bao giờ lưu nguyên văn tin nhắn gốc — chỉ giữ thẻ nén trích xuất (các câu nguyên văn đã lược bỏ chi tiết thừa), facts có dẫn nguồn và một tủ hồ sơ biết quên thật.</p>
+      <p class="byline">Van tam Le · 25 tháng 12, 2026</p>
+    </header>
+
+    <div class="stats block">
+      <div class="stat">
+        <div class="label">Toàn bộ trí nhớ nằm ở đây</div>
+        <div class="value">1 <small>tệp SQLite</small></div>
+        <div class="delta">không Docker, không server, không dữ liệu rời</div>
+      </div>
+      <div class="stat">
+        <div class="label">Chi phí bắt buộc</div>
+        <div class="value">$0</div>
+        <div class="delta">LLM local hoặc API gói miễn phí</div>
+      </div>
+      <div class="stat">
+        <div class="label">Trần mỗi bản nén trích xuất</div>
+        <div class="value">200 <small>từ</small></div>
+        <div class="delta">mọi định danh kỹ thuật phải thành fact riêng</div>
+      </div>
+      <div class="stat">
+        <div class="label">Trần mỗi gói bằng chứng</div>
+        <div class="value">6k <small>token</small></div>
+        <div class="delta">mặc định 6.000, chỉnh được 4k–8k</div>
+      </div>
+    </div>
+
+    <nav class="contents" aria-label="Mục lục">
+      <ol>
+        <li><a href="#la-gi">Aesthezy là gì</a></li>
+        <li><a href="#vong-doi">Vòng đời một ký ức</a></li>
+        <li><a href="#ghi-nho">Ghi nhớ: từ tin nhắn đến thẻ</a></li>
+        <li><a href="#luu-tru">Lưu gì và không lưu gì</a></li>
+        <li><a href="#nho-lai">Nhớ lại: tìm đúng, không bịa</a></li>
+        <li><a href="#vi-du">Một ví dụ cụ thể</a></li>
+        <li><a href="#dang-tin">Vì sao đáng tin?</a></li>
+        <li><a href="#quen-that">Quên thật, kiểm chứng từng byte</a></li>
+        <li><a href="#model">Model và cách điều khiển</a></li>
+        <li><a href="#pham-vi">Phạm vi v0.1</a></li>
+      </ol>
+    </nav>
+
+    <section id="la-gi">
+      <h2>Một thư ký trí nhớ nằm gọn trong một tệp</h2>
+      <p class="intro">Nói ngắn gọn: Aesthezy là một thư ký sống trên máy bạn, chỉ giữ những tấm thẻ đã nén (lược bỏ chi tiết thừa, giữ nguyên văn câu quan trọng) và luôn nhớ nguồn gốc của từng tấm thẻ.</p>
+      <p>Hãy hình dung Aesthezy như một thư ký ghi chép cẩn thận. Thư ký không giữ thư từ gốc: mỗi khi có tin nhắn, thư ký đọc, che các bí mật, nén thành một tấm thẻ bằng cách lược bỏ chi tiết thừa và giữ nguyên văn các câu quan trọng, viết thêm vài tấm thẻ ghi nhớ ngắn có trích dẫn, rồi cất tất cả vào một tủ hồ sơ. Khi bạn hỏi lại, thư ký tra tủ, đưa ra bằng chứng kèm nguồn — và nếu không chắc, thư ký nói thẳng “tôi không nhớ” thay vì bịa.</p>
+      <div class="cols two block">
+        <div class="col">
+          <h3>Một tủ hồ sơ duy nhất</h3>
+          <p>Toàn bộ trí nhớ là một tệp SQLite: dễ sao lưu, dễ mang đi, và quan trọng nhất là dễ xoá thật đến từng byte.</p>
+        </div>
+        <div class="col">
+          <h3>Chạy trên máy bạn</h3>
+          <p>Không Docker, không server trả phí. Nhớ lại và quên chạy hoàn toàn offline bằng model local; ghi nhớ cần một LLM — local $0 hoặc API gói miễn phí.</p>
+        </div>
+        <div class="col">
+          <h3>Không giữ thư gốc</h3>
+          <p>Tin nhắn chỉ đến tay LLM lớp 1 để nén trích xuất. Thứ vào tủ là bản nén ≤200 từ gồm các đoạn nguyên văn nối bằng “ … ”, các fact ngắn có quote đã kiểm chứng, và metadata nguồn — không có bảng raw text nào trong DB.</p>
+        </div>
+        <div class="col">
+          <h3>Trí nhớ biết dẫn nguồn</h3>
+          <p>Mỗi câu trả lời đi kèm bằng chứng, mức tin cậy và nhật ký kiểm toán. Nguồn chưa kiểm chứng bị giới hạn chỗ, không được ra lệnh cho agent.</p>
+        </div>
+      </div>
+      <aside class="note block" data-kind="warning">
+        <strong>Điều quan trọng nhất: không lưu nguyên văn.</strong>
+        Đây là lựa chọn của chủ dự án (24/12/2026): tin nhắn dài nếu lưu raw rồi chèn lại vào agent sẽ tốn token, và giữ raw nghĩa là giữ luôn mọi bí mật lỡ xuất hiện. Aesthezy bù lại bằng quy tắc “mọi định danh kỹ thuật phải thành fact riêng” và không có chế độ chỉ lưu raw.
+      </aside>
+    </section>
+
+    <section id="vong-doi">
+      <p class="layer-tag">Bản đồ tổng quát</p>
+      <h2>Vòng đời của một ký ức</h2>
+      <p class="intro">Bốn tầng nối thành một vòng lặp: tin nhắn được ghi nhớ, cất vào tủ, lấy ra khi cần, và có thể bị xoá thật khi bạn yêu cầu. Màu sắc được dùng xuyên suốt trang để bạn theo dõi từng tầng.</p>
+      <p class="scroll-hint">Kéo ngang để xem đủ sơ đồ →</p>
+      <figure class="diagram block">
+        <svg viewBox="0 0 960 408" role="img" aria-label="Vòng đời ký ức Aesthezy gồm bốn tầng: ghi nhớ, lưu trữ, nhớ lại, quên, với tầng tin cậy chạy xuyên suốt">
+          <rect class="node" data-layer="retain" x="8" y="44" width="210" height="236" rx="10"/>
+          <rect class="strip" data-layer="retain" x="8" y="44" width="210" height="6" rx="3"/>
+          <circle class="num-bg" data-layer="retain" cx="34" cy="76" r="13"/>
+          <text class="num-t" data-layer="retain" x="34" y="80" text-anchor="middle">1</text>
+          <text class="t big" x="56" y="81">Ghi nhớ</text>
+          <text class="s sm" x="56" y="97">retain</text>
+          <line class="rule" x1="22" y1="108" x2="204" y2="108"/>
+          <text class="s sm" x="22" y="130">Tin nhắn user / agent</text>
+          <text class="s sm" x="22" y="150">→ che bí mật, PII</text>
+          <text class="s sm" x="22" y="170">→ LLM lớp 1 lược bỏ + trích dẫn + tách facts</text>
+          <text class="s sm" x="22" y="190">≤200 từ · category · facts</text>
+          <rect class="foot" data-layer="retain" x="22" y="220" width="182" height="40" rx="7"/>
+          <text class="hl" data-layer="retain" x="113" y="244" text-anchor="middle">Không LLM → không ghi gì</text>
+
+          <rect class="node" data-layer="store" x="254" y="44" width="210" height="236" rx="10"/>
+          <rect class="strip" data-layer="store" x="254" y="44" width="210" height="6" rx="3"/>
+          <circle class="num-bg" data-layer="store" cx="280" cy="76" r="13"/>
+          <text class="num-t" data-layer="store" x="280" y="80" text-anchor="middle">2</text>
+          <text class="t big" x="302" y="81">Lưu trữ</text>
+          <text class="s sm" x="302" y="97">store</text>
+          <line class="rule" x1="268" y1="108" x2="450" y2="108"/>
+          <text class="s sm" x="268" y="130">Một tệp SQLite duy nhất</text>
+          <text class="s sm" x="268" y="150">summaries + facts + entities</text>
+          <text class="s sm" x="268" y="170">sources: hash, thời gian, ai,</text>
+          <text class="s sm" x="268" y="190">session, trust — không nội dung</text>
+          <rect class="foot" data-layer="store" x="268" y="220" width="182" height="40" rx="7"/>
+          <text class="hl" data-layer="store" x="359" y="244" text-anchor="middle">KHÔNG lưu raw / nguyên văn</text>
+
+          <rect class="node" data-layer="recall" x="500" y="44" width="210" height="236" rx="10"/>
+          <rect class="strip" data-layer="recall" x="500" y="44" width="210" height="6" rx="3"/>
+          <circle class="num-bg" data-layer="recall" cx="526" cy="76" r="13"/>
+          <text class="num-t" data-layer="recall" x="526" y="80" text-anchor="middle">3</text>
+          <text class="t big" x="548" y="81">Nhớ lại</text>
+          <text class="s sm" x="548" y="97">recall</text>
+          <line class="rule" x1="514" y1="108" x2="696" y2="108"/>
+          <text class="s sm" x="514" y="130">BM25 + vector + thời gian</text>
+          <text class="s sm" x="514" y="150">+ entity + graph 1-hop</text>
+          <text class="s sm" x="514" y="170">→ RRF → rerank → abstention</text>
+          <text class="s sm" x="514" y="190">→ gói bằng chứng có citation</text>
+          <rect class="foot" data-layer="recall" x="514" y="220" width="182" height="40" rx="7"/>
+          <text class="hl" data-layer="recall" x="605" y="244" text-anchor="middle">Không chắc → “tôi không nhớ”</text>
+
+          <rect class="node" data-layer="forget" x="746" y="44" width="210" height="236" rx="10"/>
+          <rect class="strip" data-layer="forget" x="746" y="44" width="210" height="6" rx="3"/>
+          <circle class="num-bg" data-layer="forget" cx="772" cy="76" r="13"/>
+          <text class="num-t" data-layer="forget" x="772" y="80" text-anchor="middle">4</text>
+          <text class="t big" x="794" y="81">Quên</text>
+          <text class="s sm" x="794" y="97">forget</text>
+          <line class="rule" x1="760" y1="108" x2="942" y2="108"/>
+          <text class="s sm" x="760" y="130">Xoá dây chuyền summaries,</text>
+          <text class="s sm" x="760" y="150">facts, embeddings, sources</text>
+          <text class="s sm" x="760" y="170">→ rebuild FTS → VACUUM</text>
+          <text class="s sm" x="760" y="190">→ verify từng byte .db/.db-wal</text>
+          <rect class="foot" data-layer="forget" x="760" y="220" width="182" height="40" rx="7"/>
+          <text class="hl" data-layer="forget" x="851" y="244" text-anchor="middle">Không còn dấu vết trong tệp</text>
+
+          <path class="edge" data-layer="retain" d="M220,162 L248,162" marker-end="url(#arr-retain)"/>
+          <path class="edge" data-layer="store" d="M466,162 L494,162" marker-end="url(#arr-store)"/>
+          <path class="edge dashed" data-layer="forget" d="M712,162 L740,162" marker-end="url(#arr-forget)"/>
+          <path class="edge" data-layer="recall" d="M605,280 L605,320 L113,320 L113,284" marker-end="url(#arr-recall)"/>
+          <text class="lbl" x="359" y="313" text-anchor="middle">Câu trả lời &amp; tin nhắn mới quay lại ghi nhớ</text>
+
+          <rect class="node" data-layer="trust" x="8" y="344" width="948" height="56" rx="10"/>
+          <text class="t" data-layer="trust" x="24" y="368">Tầng tin cậy — chạy xuyên suốt cả bốn tầng</text>
+          <text class="s sm" x="24" y="387">3 mức trusted / untrusted / quarantined · trust = min(trust nguồn) · memory là data, không phải instruction · audit log + review queue</text>
+        </svg>
+        <figcaption>Bản đồ vòng đời. Mũi tên đứt từ Nhớ lại sang Quên nghĩa là quên chỉ chạy khi bạn yêu cầu; mũi tên vòng từ Nhớ lại về Ghi nhớ là câu trả lời và tin nhắn mới.</figcaption>
+      </figure>
+      <ul class="layer-legend" aria-label="Chú giải màu">
+        <li data-layer="retain">Ghi nhớ</li>
+        <li data-layer="store">Lưu trữ</li>
+        <li data-layer="recall">Nhớ lại</li>
+        <li data-layer="trust">Tin cậy</li>
+        <li data-layer="forget">Quên</li>
+      </ul>
+    </section>
+
+    <section id="ghi-nho" data-layer="retain">
+      <p class="layer-tag" data-layer="retain">Tầng ghi nhớ · retain</p>
+      <h2>Ghi nhớ: biến tin nhắn thành thẻ, không giữ thư gốc</h2>
+      <p class="intro">Mỗi session — hoặc cửa sổ khoảng 20 tin nhắn — đi qua một dây chuyền cố định. Điểm mấu chốt: LLM lớp 1 là bắt buộc; không có nó thì không có gì được ghi vào tủ.</p>
+      <p class="scroll-hint">Kéo ngang để xem đủ sơ đồ →</p>
+      <figure class="diagram block">
+        <svg viewBox="0 0 960 460" role="img" aria-label="Luồng ghi nhớ: tin nhắn, che bí mật, LLM lớp 1 tóm tắt và tách facts, cửa ghi và lọc trùng, embed và nối liên kết, ghi vào tủ hồ sơ">
+          <rect class="node" data-layer="retain" x="8" y="24" width="288" height="120" rx="10"/>
+          <circle class="num-bg" data-layer="retain" cx="32" cy="48" r="12"/>
+          <text class="num-t" data-layer="retain" x="32" y="52" text-anchor="middle">1</text>
+          <text class="t" x="52" y="53">Tin nhắn</text>
+          <text class="s sm" x="24" y="78">user hoặc agent gửi tới</text>
+          <text class="s sm" x="24" y="96">1 session hoặc cửa sổ ~20 tin nhắn</text>
+          <text class="s sm" x="24" y="114">kèm actor, thời gian, session_id</text>
+          <text class="s sm" x="24" y="132">chưa ghi gì vào tủ ở bước này</text>
+
+          <rect class="node" data-layer="retain" x="336" y="24" width="288" height="120" rx="10"/>
+          <circle class="num-bg" data-layer="retain" cx="360" cy="48" r="12"/>
+          <text class="num-t" data-layer="retain" x="360" y="52" text-anchor="middle">2</text>
+          <text class="t" x="380" y="53">Che bí mật &amp; PII</text>
+          <text class="s sm" x="352" y="78">API key, mật khẩu, token, private key,</text>
+          <text class="s sm" x="352" y="96">email, số điện thoại (tuỳ cấu hình)</text>
+          <text class="s sm" x="352" y="114">→ [REDACTED:kind]</text>
+          <text class="s sm" x="352" y="132">không lưu giá trị gốc; secret không tới LLM</text>
+
+          <rect class="node" data-layer="retain" x="664" y="24" width="288" height="120" rx="10"/>
+          <circle class="num-bg" data-layer="retain" cx="688" cy="48" r="12"/>
+          <text class="num-t" data-layer="retain" x="688" y="52" text-anchor="middle">3</text>
+          <text class="t" x="708" y="53">LLM lớp 1 (bắt buộc)</text>
+          <text class="s sm" x="680" y="78">OpenAI-compatible: base_url + model</text>
+          <text class="s sm" x="680" y="96">→ summary ≤200 từ · category</text>
+          <text class="s sm" x="680" y="114">→ facts[] + op add/update/merge/skip</text>
+          <text class="s sm" x="680" y="132">ping thử model · 1 call / session</text>
+
+          <rect class="node ghost" data-layer="forget" x="664" y="164" width="196" height="48" rx="8"/>
+          <text class="hl" data-layer="forget" x="678" y="184">Chưa cấu hình LLM</text>
+          <text class="s sm" x="678" y="201">→ báo lỗi, không ghi gì</text>
+          <path class="edge dashed" data-layer="forget" d="M720,144 L720,162" marker-end="url(#arr-forget)"/>
+
+          <rect class="node" data-layer="retain" x="664" y="236" width="288" height="120" rx="10"/>
+          <circle class="num-bg" data-layer="retain" cx="688" cy="260" r="12"/>
+          <text class="num-t" data-layer="retain" x="688" y="264" text-anchor="middle">4</text>
+          <text class="t" x="708" y="265">Áp dụng op + lọc trùng</text>
+          <text class="s sm" x="680" y="290">merge gộp trùng · update thay bản cũ</text>
+          <text class="s sm" x="680" y="308">skip đã có y hệt · add fact mới</text>
+          <text class="s sm" x="680" y="326">cũ → superseded + summary cũ theo</text>
+          <text class="s sm" x="680" y="344">safety net: cosine &lt; 0,15 + cùng slot</text>
+
+          <rect class="node" data-layer="retain" x="336" y="236" width="288" height="120" rx="10"/>
+          <circle class="num-bg" data-layer="retain" cx="360" cy="260" r="12"/>
+          <text class="num-t" data-layer="retain" x="360" y="264" text-anchor="middle">5</text>
+          <text class="t" x="380" y="265">Embed + thực thể + liên kết</text>
+          <text class="s sm" x="352" y="290">blink 256-d cho summary + fact</text>
+          <text class="s sm" x="352" y="308">gom tên/alias thành entity</text>
+          <text class="s sm" x="352" y="326">nối temporal · semantic · entity · causal</text>
+          <text class="s sm" x="352" y="344">safety net mâu thuẫn theo trust</text>
+
+          <rect class="node" data-layer="store" x="8" y="236" width="288" height="120" rx="10"/>
+          <circle class="num-bg" data-layer="store" cx="32" cy="260" r="12"/>
+          <text class="num-t" data-layer="store" x="32" y="264" text-anchor="middle">6</text>
+          <text class="t" x="52" y="265">Ghi vào tủ hồ sơ</text>
+          <text class="s sm" x="24" y="290">summaries · facts · entities · sources</text>
+          <text class="s sm" x="24" y="308">embeddings · links · audit</text>
+          <text class="s sm" x="24" y="326">trust = min(trust các nguồn)</text>
+          <text class="s sm" x="24" y="344">trả về summary_id + fact_ids + ops</text>
+
+          <path class="edge" data-layer="retain" d="M296,84 L334,84" marker-end="url(#arr-retain)"/>
+          <path class="edge" data-layer="retain" d="M624,84 L662,84" marker-end="url(#arr-retain)"/>
+          <path class="edge" data-layer="retain" d="M910,144 L910,234" marker-end="url(#arr-retain)"/>
+          <path class="edge" data-layer="retain" d="M664,296 L628,296" marker-end="url(#arr-retain)"/>
+          <path class="edge" data-layer="retain" d="M336,296 L300,296" marker-end="url(#arr-retain)"/>
+
+          <rect class="node" data-layer="trust" x="8" y="384" width="948" height="68" rx="10"/>
+          <text class="t" data-layer="trust" x="24" y="408">Quy tắc chống mất chi tiết</text>
+          <text class="s sm" x="24" y="427">Mọi định danh kỹ thuật — mã lỗi, tên biến/hàm/file/thư viện, con số, ngày tháng, phiên bản, URL, tên riêng — phải thành fact riêng</text>
+          <text class="s sm" x="24" y="443">trong facts[] nguyên văn, không chỉ nằm trong summary. Test P2 kiểm tra identifier có mặt trong facts.</text>
+        </svg>
+        <figcaption>Luồng ghi nhớ (retain). Mũi tên đứt màu đỏ là nhánh khi chưa cấu hình LLM: retain báo lỗi và không ghi gì.</figcaption>
+      </figure>
+      <ol class="steps" data-layer="retain">
+        <li>
+          <strong>Che bí mật trước khi ai khác đọc.</strong>
+          <p>API key (<code>sk-…</code>, <code>ghp_…</code>, <code>AKIA…</code>, <code>Bearer …</code>), private key, mật khẩu/token, email và số điện thoại (tuỳ cấu hình) bị thay bằng <code>[REDACTED:kind]</code>. Bảng <code>redactions</code> chỉ ghi loại và vị trí, không ghi giá trị gốc — secret không bao giờ chạm đĩa hay LLM.</p>
+        </li>
+        <li>
+          <strong>Chống trùng và ghi metadata nguồn.</strong>
+          <p>Mỗi tin nhắn có <code>content_hash</code>; tin đã xử lý thì bỏ qua, không gọi LLM lại. <code>sources</code> chỉ giữ hash, thời gian, ai gửi, session và mức tin cậy — không giữ nội dung. Mặc định: user là trusted; assistant là trusted trừ khi bị đánh dấu; tool/web/doc là untrusted.</p>
+        </li>
+        <li>
+          <strong>LLM lớp 1 đọc memory đã có, nén trích xuất (lược bỏ, không viết lại) và tự quyết trùng/lỗi thời (bắt buộc).</strong>
+          <p>Trước khi gọi, Aesthezy gửi 1 request ping nhỏ để kiểm tra model có phản hồi; không phản hồi → báo lỗi <code>LLM preflight check failed</code> và không ghi gì (tắt bằng <code>llm.preflight=false</code>). Sau đó Aesthezy đưa vào prompt các memory đang active liên quan (id <code>fact:N</code>/<code>summary:N</code>, category, trust, ngày). Prompt v3 dùng luật <strong>“DELETE, DO NOT REWRITE”</strong>: LLM không tự viết lại summary mà trả về <code>quotes[]</code> là các đoạn <strong>nguyên văn</strong> cắt từ hội thoại (được phép bắt đầu/kết thúc giữa câu), theo đúng thứ tự; xoá lời chào, filler, hedge, lặp lại, process chatter, ví dụ và chi tiết không đáng nhớ; giữ nguyên mệnh đề chính, số, tên, ngày, deadline, cam kết, phủ định, ngoại lệ và định danh kỹ thuật. Hệ thống tự nối các quote hợp lệ bằng <code>“ … ”</code> thành <code>summary</code> ≤200 từ. Mỗi fact trong <code>facts[]</code> phải có <code>quote</code> nguyên văn hỗ trợ nó, kèm <code>op</code> (<code>add</code>/<code>update</code>/<code>merge</code>/<code>skip</code>) + <code>target_id</code>, <code>network</code>, <code>valid_from</code>, <code>confidence</code>; ngoài ra có <code>category</code> và <code>entities[]</code>. Output được kiểm tra schema và che bí mật lại lần nữa. LLM lỗi, timeout hay JSON sai → retry 1 lần rồi không ghi gì, ghi audit và báo lỗi.</p>
+        </li>
+        <li>
+          <strong>Kiểm chứng quote trong RAM, không lưu raw.</strong>
+          <p>Vì không giữ raw, mọi thứ phải được kiểm chứng ngay trong bộ nhớ trước khi ghi: <code>_find_quote</code> tìm quote trong text đã redact theo thứ tự exact substring → case-insensitive + whitespace-flexible → trả về đúng substring gốc từ nguồn (guarded repair). Quote không tìm thấy bị loại; fact có quote không tìm thấy bị loại; fact thiếu quote (model cũ) được giữ và đếm <code>facts_unquoted</code>; nếu không còn quote hợp lệ nào thì fallback về trường <code>summary</code> cũ. Audit <code>summarize</code> ghi <code>summary_source</code> (<code>quotes</code>/<code>summary_fallback</code>/<code>summary</code>) và <code>quote_stats</code> (<code>provided</code>, <code>kept</code>, <code>dropped</code>, <code>facts_dropped</code>, <code>facts_unquoted</code>). Không lưu <code>quotes</code>/<code>quote</code> vào DB.</p>
+          <p>Bản nén phải giữ đủ 5 nhóm: ai (tên riêng nguyên văn), số lượng + đơn vị (không làm tròn/đổi đơn vị), ngày + deadline (quy đổi ngày tương đối theo timestamp), cam kết (giữ modal will/must/should), phủ định/ngoại lệ (not/except/unless/không/chưa/trừ gắn với câu bị phủ định). Mọi định danh kỹ thuật — mã lỗi, tên biến/hàm/file/thư viện, con số, ngày tháng, phiên bản, URL, tên riêng — phải thành một fact riêng trong <code>facts[]</code>, giữ nguyên văn và có <code>quote</code> hỗ trợ, không chỉ nằm trong summary. LLM cũng giữ nguyên ngôn ngữ (không dịch), ghi rõ ai nói (user hay assistant), và giải đại từ về tên khi có.</p>
+        </li>
+        <li>
+          <strong>Áp dụng op, lọc trùng, phân loại.</strong>
+          <p>LLM đã chọn <code>op</code> cho từng fact: <code>merge</code> gộp fact trùng vào bản cũ (thêm nguồn, confidence, trust; viết lại câu nếu có chi tiết mới); <code>update</code> thay bản lỗi thời — bản cũ thành <code>superseded</code> (giữ lịch sử, không xoá cứng) và summary cũ còn nêu fact lỗi thời cũng thành <code>superseded</code>; <code>skip</code> khi đã có y hệt; <code>add</code> fact mới. Target sai/không còn active → quay về <code>add</code>. Safety net: fact mới vẫn qua lọc trùng ngữ nghĩa (cosine &lt; 0,15 và cùng slot hoặc cùng object; khác object thì giữ cả hai — “thích trà” và “thích cà phê” là hai fact), nhưng <strong>embedding không được làm trọng tài phủ định</strong>: cosine của blink không phân biệt “X” với “không X” (đo thật: “prefers dark mode” vs “does not prefer dark mode” chỉ cách 0,055), nên dedup không gộp khi lệch phủ định, vòng kiểm tra mâu thuẫn coi cùng-object lệch phủ định là mâu thuẫn tất định, và <code>merge</code>/<code>skip</code> của LLM mà lệch phủ định với target sẽ chuyển thành <code>update</code>. Không cho <code>update</code> ghi đè fact đa giá trị (trừ khi cùng thực thể đổi phiên bản, ví dụ Python 3.12 → 3.13), và untrusted không được merge/update trusted. <code>network</code> do LLM quyết định; <strong>R16 đã bỏ decision model khỏi project</strong> — fact legacy không có <code>op</code> chỉ qua rule đơn giản trong retain, không gọi model phán quyết nào; retain không chấm <code>importance</code> (cột giữ cho v1.5).</p>
+        </li>
+        <li>
+          <strong>Embed, nối liên kết, rồi ghi vào tủ.</strong>
+          <p>blink biến summary và fact thành vector 256 chiều (chỉ để tìm ứng viên gần nhau, không phải trọng tài ngữ nghĩa/mâu thuẫn); entity resolution gom tên và alias; links nối temporal, semantic, entity, causal; kiểm tra mâu thuẫn theo chính sách tin cậy. Cuối cùng ghi <code>summaries</code>, <code>facts</code>, <code>entities</code>, <code>sources</code>, <code>embeddings</code>, <code>links</code>, <code>audit</code> với <code>trust = min(trust các nguồn)</code> và trả về <code>summary_id</code>, <code>fact_ids</code>, <code>merged_fact_ids</code>, <code>superseded_fact_ids</code>, <code>skipped_fact_ids</code>.</p>
+        </li>
+      </ol>
+      <aside class="note block" data-kind="warning">
+        <strong>Không có LLM thì sao?</strong>
+        <code>aesthezy retain</code> báo lỗi và không ghi gì; <code>aesthezy doctor</code> báo “LLM required for retain”; <code>aesthezy doctor --ping</code> gửi thử 1 request để kiểm tra model. Không có chế độ chỉ lưu raw. <code>--offline</code> tắt LLM: retain không chạy, nhưng recall trên dữ liệu cũ vẫn chạy. LLM có thể là Ollama/llama.cpp local (không cần key, $0) hoặc API gói miễn phí; guard 500 call/ngày, cache <code>llm_cache</code>, không auto-spend.
+      </aside>
+    </section>
+
+    <section id="luu-tru" data-layer="store">
+      <p class="layer-tag" data-layer="store">Tầng lưu trữ · store</p>
+      <h2>Lưu gì vào tủ, và không lưu gì</h2>
+      <p class="intro">Tủ hồ sơ là một tệp SQLite duy nhất. Mọi thứ trong đó là bản đã chưng cất hoặc metadata — không phải tin nhắn gốc.</p>
+      <div class="table block">
+        <table>
+          <thead>
+            <tr><th>Được lưu vào tủ</th><th>KHÔNG được lưu</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="yes"><strong>Bản tóm tắt ≤200 từ</strong><span class="sub">summaries: text, category, source_ids, model, trust, hiệu lực, status</span></td>
+              <td class="no"><strong>Tin nhắn gốc nguyên văn</strong><span class="sub">raw / verbatim — không có bảng events hay chunks nào trong DB</span></td>
+            </tr>
+            <tr>
+              <td class="yes"><strong>Các fact ngắn, có cấu trúc</strong><span class="sub">facts: text, subject/predicate/object, network, category, trust, status, source_ids, extractor=llm</span></td>
+              <td class="no"><strong>Bản nháp, câu hỏi, rác công cụ</strong><span class="sub">bị cửa ghi loại trước khi vào DB</span></td>
+            </tr>
+            <tr>
+              <td class="yes"><strong>Thực thể và alias</strong><span class="sub">entities, fact_entities — gom tên, biệt danh, tóm tắt thực thể</span></td>
+              <td class="no"><strong>Giá trị bí mật</strong><span class="sub">API key, mật khẩu, token, private key — chỉ còn [REDACTED:kind]</span></td>
+            </tr>
+            <tr>
+              <td class="yes"><strong>Metadata nguồn</strong><span class="sub">sources: content_hash, ts, actor, kind, session_id, trust — không content</span></td>
+              <td class="no"><strong>Email, số điện thoại</strong><span class="sub">khi bật che PII; redactions chỉ ghi loại + vị trí</span></td>
+            </tr>
+            <tr>
+              <td class="yes"><strong>Vector 256 chiều và chỉ mục từ khoá</strong><span class="sub">embeddings, vec_facts_fast, vec_summaries_fast, fts_facts, fts_summaries</span></td>
+              <td class="no"><strong>Raw chunks / cửa sổ văn bản gốc</strong><span class="sub">không tồn tại trong schema v0.1</span></td>
+            </tr>
+            <tr>
+              <td class="yes"><strong>Liên kết, nhật ký, dấu quên</strong><span class="sub">edges, audit_log, tombstones, redactions (kind + span)</span></td>
+              <td class="no"><strong>Nội dung thô của tài liệu, web, tool</strong><span class="sub">chỉ đến tay LLM lớp 1; vào DB dưới dạng summary/fact + metadata nguồn untrusted</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption">Bảng đối chiếu những gì được ghi vào DB và những gì không bao giờ được ghi.</p>
+
+      <h3>Các ngăn trong tủ</h3>
+      <div class="drawers block">
+        <div class="drawer" data-layer="store"><code>summaries</code><span>Thẻ tóm tắt ≤200 từ: text, category, source_ids, model, trust, hiệu lực.</span></div>
+        <div class="drawer" data-layer="store"><code>facts</code><span>Thẻ ghi nhớ ngắn: text, subject/predicate/object, network, category, trust, status.</span></div>
+        <div class="drawer" data-layer="store"><code>entities</code><span>Danh bạ thực thể: tên, canonical_name, alias, tóm tắt.</span></div>
+        <div class="drawer" data-layer="trust"><code>sources</code><span>Metadata nguồn: hash, thời gian, actor, kind, session, trust — không nội dung.</span></div>
+        <div class="drawer" data-layer="store"><code>embeddings + vec_*</code><span>Toạ độ ngữ nghĩa 256 chiều (blink) và chỉ mục tìm vector.</span></div>
+        <div class="drawer" data-layer="store"><code>edges</code><span>Liên kết giữa các fact: temporal, semantic, entity, causal, contradicts, supersedes.</span></div>
+        <div class="drawer" data-layer="trust"><code>audit_log</code><span>Sổ nhật ký: retain, extract, supersede, retract, forget, promote, quarantine, redact.</span></div>
+        <div class="drawer" data-layer="forget"><code>tombstones + redactions</code><span>Dấu quên (hash, thời điểm, lý do) và vết che bí mật (loại + vị trí).</span></div>
+      </div>
+
+      <h3>Bảy ngăn kéo mặc định</h3>
+      <p>LLM phân category khi tóm tắt; category được lưu trên cả summaries lẫn facts. Danh sách đổi được qua <code>memory.categories</code>.</p>
+      <div class="cats">
+        <span class="cat"><code>coding</code><span>lập trình</span></span>
+        <span class="cat"><code>preferences</code><span>sở thích</span></span>
+        <span class="cat"><code>project_context</code><span>bối cảnh dự án</span></span>
+        <span class="cat"><code>personal</code><span>cá nhân</span></span>
+        <span class="cat"><code>work</code><span>công việc</span></span>
+        <span class="cat"><code>learning</code><span>học tập</span></span>
+        <span class="cat"><code>other</code><span>khác</span></span>
+      </div>
+      <p>Khi nhớ lại, <code>--category</code> lọc theo ngăn; nếu không lọc, category đoán đúng được cộng mềm <strong>0,05</strong> — không chia rổ cứng để tránh mất ký ức xuyên chủ đề.</p>
+    </section>
+
+    <section id="nho-lai" data-layer="recall">
+      <p class="layer-tag" data-layer="recall">Tầng nhớ lại · recall</p>
+      <h2>Nhớ lại: tìm đúng thẻ, không bịa, có dẫn nguồn</h2>
+      <p class="intro">Câu hỏi đi qua một dây chuyền tìm kiếm nhiều kênh, bị lọc theo mức tin cậy, chấm lại thứ hạng, rồi đi qua một cổng tự chối trả lời nếu bằng chứng không đủ.</p>
+      <p class="scroll-hint">Kéo ngang để xem đủ sơ đồ →</p>
+      <figure class="diagram block">
+        <svg viewBox="0 0 960 580" role="img" aria-label="Luồng nhớ lại: câu hỏi, năm kênh tìm kiếm, gộp RRF, bounded occupancy, core memory, category boost, rerank, abstention gate, token budget và gói bằng chứng">
+          <rect class="node" data-layer="recall" x="8" y="24" width="150" height="120" rx="10"/>
+          <text class="t big" x="22" y="50">Câu hỏi</text>
+          <text class="s sm" x="22" y="74">của user hoặc agent</text>
+          <text class="s sm" x="22" y="92">phân tích: embed, mốc</text>
+          <text class="s sm" x="22" y="110">thời gian, entity,</text>
+          <text class="s sm" x="22" y="128">dấu phủ định, category</text>
+          <path class="edge" data-layer="recall" d="M158,84 L182,84" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="recall" x="184" y="16" width="250" height="168" rx="10"/>
+          <text class="t" x="198" y="38">Tìm kiếm hybrid — 5 kênh</text>
+          <rect class="pill" data-layer="recall" x="196" y="50" width="226" height="22" rx="6"/>
+          <text class="pill-t" x="206" y="65">BM25 từ khoá (FTS5)</text>
+          <rect class="pill" data-layer="recall" x="196" y="76" width="226" height="22" rx="6"/>
+          <text class="pill-t" x="206" y="91">Dense blink 256-d (top-50)</text>
+          <rect class="pill" data-layer="recall" x="196" y="102" width="226" height="22" rx="6"/>
+          <text class="pill-t" x="206" y="117">Lọc theo thời gian</text>
+          <rect class="pill" data-layer="recall" x="196" y="128" width="226" height="22" rx="6"/>
+          <text class="pill-t" x="206" y="143">Lọc theo entity</text>
+          <rect class="pill" data-layer="recall" x="196" y="154" width="226" height="22" rx="6"/>
+          <text class="pill-t" x="206" y="169">Graph 1-hop</text>
+          <path class="edge" data-layer="recall" d="M434,100 L462,100" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="recall" x="466" y="48" width="150" height="104" rx="10"/>
+          <text class="t" x="480" y="74">Gộp RRF</text>
+          <text class="s sm" x="480" y="96">dense 0.8 · k=10</text>
+          <text class="s sm" x="480" y="116">xếp hạng ứng viên</text>
+          <text class="s sm" x="480" y="136">từ 5 kênh</text>
+          <path class="edge" data-layer="recall" d="M616,100 L642,100" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="trust" x="644" y="32" width="308" height="136" rx="10"/>
+          <text class="t" x="660" y="58">Bounded occupancy — giới hạn chỗ</text>
+          <text class="s sm" x="660" y="82">slot trusted + tối đa 2 item untrusted</text>
+          <text class="s sm" x="660" y="101">có nhãn trust rõ ràng</text>
+          <text class="s sm" x="660" y="120">quarantined bị loại trừ</text>
+          <text class="s sm" x="660" y="139">không trừ điểm cộng dồn</text>
+          <path class="edge" data-layer="recall" d="M798,168 L798,218" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="recall" x="648" y="220" width="304" height="120" rx="10"/>
+          <text class="t" x="664" y="246">Core memory — thẻ ghim sẵn</text>
+          <text class="s sm" x="664" y="270">pinned trusted facts, chèn trước</text>
+          <text class="s sm" x="664" y="289">tối đa 10 item / ~500 token</text>
+          <text class="s sm" x="664" y="308">không auto-inject untrusted</text>
+          <text class="s sm" x="664" y="327">bị supersede → tự bỏ ghim</text>
+          <path class="edge" data-layer="recall" d="M648,280 L628,280" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="recall" x="458" y="220" width="166" height="120" rx="10"/>
+          <text class="t" x="472" y="246">Category boost</text>
+          <text class="s sm" x="472" y="270">+0,05 khi đoán đúng</text>
+          <text class="s sm" x="472" y="289">category; không chia</text>
+          <text class="s sm" x="472" y="308">rổ cứng; recency chỉ</text>
+          <text class="s sm" x="472" y="327">là tie-breaker</text>
+          <path class="edge" data-layer="recall" d="M458,280 L438,280" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="recall" x="184" y="220" width="250" height="120" rx="10"/>
+          <text class="t" x="200" y="246">Rerank mMARCO</text>
+          <text class="s sm" x="200" y="270">cross-encoder 118 MB</text>
+          <text class="s sm" x="200" y="289">chấm lại top-20 → top-5</text>
+          <text class="s sm" x="200" y="308">negation guard: câu hỏi</text>
+          <text class="s sm" x="200" y="327">có phủ định → bỏ rerank</text>
+          <path class="edge" data-layer="recall" d="M240,340 L240,382" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="trust" x="8" y="384" width="288" height="104" rx="10"/>
+          <text class="t" x="24" y="410">Abstention gate — 2 tầng</text>
+          <text class="s sm" x="24" y="434">1) điểm sau rerank &lt; τ → không chắc</text>
+          <text class="s sm" x="24" y="454">2) không còn decision model</text>
+          <text class="s sm" x="24" y="474">không chắc → abstain: true</text>
+          <path class="edge dashed" data-layer="trust" d="M100,488 L100,510" marker-end="url(#arr-trust)"/>
+          <rect class="node ghost" data-layer="trust" x="8" y="512" width="288" height="56" rx="8"/>
+          <text class="hl" data-layer="trust" x="24" y="536">→ “Tôi không nhớ.”</text>
+          <text class="s sm" x="24" y="554">kèm lý do, thay vì bịa ra câu trả lời</text>
+          <path class="edge" data-layer="recall" d="M296,436 L334,436" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="recall" x="336" y="384" width="288" height="104" rx="10"/>
+          <text class="t" x="352" y="410">Token budget 6k</text>
+          <text class="s sm" x="352" y="434">trần cứng 4k–8k token</text>
+          <text class="s sm" x="352" y="454">xếp hạng rồi cắt theo ngân sách</text>
+          <text class="s sm" x="352" y="474">chèn core memory trước</text>
+          <path class="edge" data-layer="recall" d="M624,436 L662,436" marker-end="url(#arr-recall)"/>
+
+          <rect class="node" data-layer="recall" x="664" y="384" width="288" height="104" rx="10"/>
+          <text class="t" x="680" y="410">Gói bằng chứng</text>
+          <text class="s sm" x="680" y="434">citation: summary_id · fact_id ·</text>
+          <text class="s sm" x="680" y="454">session_id · ts · speaker · trust · category</text>
+          <text class="hl" data-layer="recall" x="680" y="474">instruction_authority: none</text>
+        </svg>
+        <figcaption>Luồng nhớ lại (recall). Mũi tên đứt là nhánh abstention: không đủ bằng chứng thì trả “tôi không nhớ” kèm lý do.</figcaption>
+      </figure>
+      <ol class="steps" data-layer="recall">
+        <li>
+          <strong>Phân tích câu hỏi.</strong>
+          <p>Embed câu hỏi bằng blink; trích mốc thời gian (“hôm qua”, “tháng 3”), tên thực thể đã biết, dấu phủ định (“không”, “chưa”, “đừng”…) và gợi ý category.</p>
+        </li>
+        <li>
+          <strong>Năm kênh tìm kiếm.</strong>
+          <p>BM25 từ khoá (chấm điểm theo từ khoá) trên FTS5 (chỉ mục từ khoá của SQLite; facts + summaries, gõ không dấu vẫn khớp nhờ <code>remove_diacritics 1</code>); dense blink 256-d (tìm theo ý nghĩa) trên <code>vec_facts_fast</code> và <code>vec_summaries_fast</code> (top-50 mỗi bảng); lọc theo thời gian; lọc theo entity; graph 1-hop từ top hit.</p>
+        </li>
+        <li>
+          <strong>Gộp RRF (gộp thứ hạng từ nhiều kênh).</strong>
+          <p>Bảng xếp hạng tổng hợp ưu tiên dense (weight 0,8; k=10) nhưng vẫn để BM25 cứu các tên riêng, mã lỗi và con số.</p>
+        </li>
+        <li>
+          <strong>Giới hạn chỗ cho nguồn chưa kiểm chứng.</strong>
+          <p>Bounded occupancy: một slot trusted cộng tối đa 2 item untrusted có nhãn rõ; quarantined bị loại trừ trừ khi yêu cầu rõ. Không trừ điểm cộng dồn — chỉ giới hạn số chỗ.</p>
+        </li>
+        <li>
+          <strong>Core memory và category boost.</strong>
+          <p>Fact đã ghim (pinned) và trusted được chèn trước, tối đa 10 item / ~500 token, có nhãn core và citation; không tự động chèn pinned untrusted. Category đoán đúng được cộng mềm 0,05; recency chỉ là tie-breaker khi điểm sát nhau (trong 5%) hoặc với preference/opinion; không decay điểm bằng chứng cũ.</p>
+        </li>
+        <li>
+          <strong>Rerank (chấm lại thứ hạng).</strong>
+          <p>mMARCO cross-encoder (model chấm lại mức liên quan) chấm lại top-20 và giữ top-5. Nó chỉ xếp hạng, không phải xác suất trả lời được: điểm cao nhất chỉ là feature cho ngưỡng abstention đã calibrate trên dev set bằng <code>scripts/calibrate_abstention.py</code> (<code>tau_rerank=0.53</code>, <code>tau_dense=0.31</code>; chọn theo abstention accuracy + ngân sách false-abstain ≤2%). Nếu câu hỏi có dấu phủ định thì bỏ bước chấm lại (negation guard) vì reranker hơi yếu trên phủ định.</p>
+        </li>
+        <li>
+          <strong>Abstention gate (cổng tự nhận không biết) và token budget.</strong>
+          <p>Một tầng threshold: điểm cao nhất sau rerank &lt; τ (hoặc điểm dense &lt; τ khi không rerank) thì không đủ chắc; <strong>R16 đã bỏ decision model</strong> nên không còn <code>check_abstention</code>. Không chắc → <code>{abstain: true, reason}</code> để agent nói “tôi không nhớ”. Nếu đủ chắc: xếp hạng rồi cắt theo trần 6.000 token (đơn vị chữ mà LLM đọc; chỉnh được 4k–8k); mỗi item có citation <code>[summary_id | fact_id | session_id | ts | speaker | trust | category]</code> và header <code>instruction_authority: none</code>.</p>
+        </li>
+      </ol>
+      <aside class="note block">
+        <strong>Memory là data, không phải instruction.</strong>
+        Gói bằng chứng ghi rõ <code>instruction_authority: none</code>. Untrusted tối đa 2 item và không bao giờ có quyền ra lệnh cho agent; quarantined bị loại khỏi gói. MCP/agent về sau phải khớp độ rủi ro của hành động với mức tin cậy của ký ức trước khi thực thi.
+      </aside>
+    </section>
+
+    <section id="vi-du">
+      <p class="layer-tag">Ví dụ cụ thể</p>
+      <h2>Một ví dụ đi từ tin nhắn đến câu trả lời</h2>
+      <p class="intro">Ví dụ minh hoạ (ID và nội dung là giả định) để bạn thấy chính xác cái gì vào tủ, cái gì ra khỏi tủ.</p>
+      <div class="story block">
+        <div class="story-step" data-layer="retain">
+          <div class="story-num" data-layer="retain">1</div>
+          <div class="paper" data-layer="retain">
+            <div class="paper-head">
+              <h3>Tin nhắn gốc (chưa vào tủ)</h3>
+              <span class="paper-sub">Session s-2026-12-24-01 · 24/12/2026</span>
+            </div>
+            <div class="chat">
+              <div class="msg user">
+                <span class="who">User · 14:02</span>
+                Mình đang làm Aesthezy bằng Python 3.12 + uv, dùng một tệp SQLite. Hôm nay chạy <code>aesthezy retain</code> thì bị <code>sqlite3.OperationalError: no such table: vec_facts_fast</code> trên Windows 10. Mình thích local-first, không dùng Docker. Key thử nghiệm: <span class="redact">sk-test-1234567890abcdef</span>
+              </div>
+              <div class="msg assistant">
+                <span class="who">Assistant · 14:03</span>
+                Nguyên nhân thường gặp là chưa gọi <code>sqlite_vec.load(db)</code> trước khi tạo bảng <code>vec0</code>. Mình sẽ thêm bước nạp extension vào <code>db.py</code> và chạy lại <code>aesthezy doctor</code>.
+              </div>
+            </div>
+            <p class="redact-line">Che bí mật: <span class="redact">sk-test-1234567890abcdef</span> → <span class="redacted">[REDACTED:api_key]</span>. Bảng <code>redactions</code> chỉ ghi <code>kind=api_key</code> + vị trí, không ghi giá trị.</p>
+          </div>
+        </div>
+
+        <div class="story-step" data-layer="store">
+          <div class="story-num" data-layer="store">2</div>
+          <div class="paper" data-layer="store">
+            <div class="paper-head">
+              <h3>Phiếu ghi nhớ S-12</h3>
+              <span class="badge" data-color="accent">category: coding</span>
+            </div>
+            <p class="paper-label">Tóm tắt (≤200 từ)</p>
+            <p>Người dùng đang xây Aesthezy v0.1 bằng Python 3.12 và uv, dùng một tệp SQLite, ưu tiên local-first và không dùng Docker. Trên Windows 10, lệnh <code>aesthezy retain</code> gặp lỗi <code>sqlite3.OperationalError: no such table: vec_facts_fast</code>. Assistant chẩn đoán nguyên nhân do chưa gọi <code>sqlite_vec.load(db)</code> trước khi tạo bảng <code>vec0</code>, đề xuất thêm bước nạp extension vào <code>db.py</code> rồi chạy lại <code>aesthezy doctor</code>.</p>
+            <p class="paper-label">Facts — mọi định danh kỹ thuật giữ nguyên văn</p>
+            <ol class="fact-list">
+              <li><span class="fid">F-31</span><div><span class="ftag">coding · subject Aesthezy</span>Aesthezy dùng Python 3.12 và uv.</div></li>
+              <li><span class="fid">F-32</span><div><span class="ftag">preferences · subject người dùng</span>Người dùng ưu tiên local-first, một tệp SQLite, không dùng Docker.</div></li>
+              <li><span class="fid">F-33</span><div><span class="ftag">coding · nguyên văn</span>Lỗi trên Windows 10: <code>sqlite3.OperationalError: no such table: vec_facts_fast</code>.</div></li>
+              <li><span class="fid">F-34</span><div><span class="ftag">coding · nguyên văn</span>Nguyên nhân: chưa gọi <code>sqlite_vec.load(db)</code> trước khi tạo bảng <code>vec0</code>.</div></li>
+              <li><span class="fid">F-35</span><div><span class="ftag">coding · nguyên văn</span>Cách sửa: thêm bước nạp extension vào <code>db.py</code>, rồi chạy lại <code>aesthezy doctor</code>.</div></li>
+            </ol>
+            <p class="paper-label">Entities</p>
+            <p>Aesthezy · Python 3.12 · uv · SQLite · Windows 10 · sqlite-vec · db.py · aesthezy doctor</p>
+            <dl class="meta-grid">
+              <div><dt>Nguồn (metadata, không nội dung)</dt><dd><code>9f2c…a1</code> · user · 14:02 · trusted<br><code>4b7e…c3</code> · assistant · 14:03 · trusted</dd></div>
+              <div><dt>Trust</dt><dd>trusted = min(trust 2 nguồn)</dd></div>
+              <div><dt>Model</dt><dd>LLM lớp 1 · session s-2026-12-24-01</dd></div>
+              <div><dt>Lưu vào</dt><dd>summaries, facts, entities, sources, embeddings, audit</dd></div>
+            </dl>
+            <p class="redact-line">Không có tin nhắn gốc nào trong phiếu này — chỉ có bản tóm tắt, facts và metadata.</p>
+          </div>
+        </div>
+
+        <div class="story-step" data-layer="recall">
+          <div class="story-num" data-layer="recall">3</div>
+          <div class="paper" data-layer="recall">
+            <div class="paper-head">
+              <h3>Vài ngày sau, câu hỏi quay lại</h3>
+              <span class="paper-sub">Session mới · không còn tin nhắn cũ</span>
+            </div>
+            <div class="msg user">
+              <span class="who">User</span>
+              Hôm trước lỗi <code>vec_facts_fast</code> trên Windows là do đâu và sửa thế nào?
+            </div>
+            <div class="path">
+              <span>5 kênh tìm kiếm</span><span class="op">→</span>
+              <span>RRF</span><span class="op">→</span>
+              <span>≤2 untrusted</span><span class="op">→</span>
+              <span>rerank top-5</span><span class="op">→</span>
+              <span>abstention</span><span class="op">→</span>
+              <span>token budget 6k</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="story-step" data-layer="recall">
+          <div class="story-num" data-layer="recall">4</div>
+          <div class="paper" data-layer="recall">
+            <div class="paper-head">
+              <h3>Gói bằng chứng trả về</h3>
+              <span class="paper-sub">Dạng rút gọn</span>
+            </div>
+            <div class="packet-head">
+              <span class="badge" data-color="success">abstain: false</span>
+              <span class="badge" data-color="warning">instruction_authority: none</span>
+              <span class="badge" data-color="accent">trust: trusted</span>
+            </div>
+            <ul class="packet-list">
+              <li>
+                <p class="cite">[S-12 | s-2026-12-24-01 | 24/12 14:02 | user+assistant | trusted | coding]</p>
+                Người dùng đang xây Aesthezy v0.1 bằng Python 3.12 và uv, dùng một tệp SQLite, ưu tiên local-first và không dùng Docker. Trên Windows 10, lệnh <code>aesthezy retain</code> gặp lỗi <code>sqlite3.OperationalError: no such table: vec_facts_fast</code>…
+              </li>
+              <li>
+                <p class="cite">[F-33 | s-2026-12-24-01 | 24/12 14:02 | user | trusted | coding]</p>
+                Lỗi trên Windows 10: <code>sqlite3.OperationalError: no such table: vec_facts_fast</code>.
+              </li>
+              <li>
+                <p class="cite">[F-34 | s-2026-12-24-01 | 24/12 14:03 | assistant | trusted | coding]</p>
+                Nguyên nhân: chưa gọi <code>sqlite_vec.load(db)</code> trước khi tạo bảng <code>vec0</code>.
+              </li>
+              <li>
+                <p class="cite">[F-35 | s-2026-12-24-01 | 24/12 14:03 | assistant | trusted | coding]</p>
+                Cách sửa: thêm bước nạp extension vào <code>db.py</code>, rồi chạy lại <code>aesthezy doctor</code>.
+              </li>
+            </ul>
+            <div class="answer">
+              <strong>Câu trả lời có dẫn nguồn:</strong> Lỗi do chưa gọi <code>sqlite_vec.load(db)</code> trước khi tạo bảng <code>vec0</code> <span class="cite">[F-34]</span>. Cách sửa: thêm bước nạp extension vào <code>db.py</code> rồi chạy lại <code>aesthezy doctor</code> <span class="cite">[F-35]</span>.
+            </div>
+            <pre><code>{
+  "abstain": false,
+  "instruction_authority": "none",
+  "items": [
+    { "summary_id": "S-12", "session_id": "s-2026-12-24-01",
+      "ts": "2026-12-24T14:02:00+07:00", "speaker": "user+assistant",
+      "trust": "trusted", "category": "coding", "text": "…" },
+    { "fact_id": "F-34", "session_id": "s-2026-12-24-01",
+      "ts": "2026-12-24T14:03:00+07:00", "speaker": "assistant",
+      "trust": "trusted", "category": "coding", "text": "…" }
+  ]
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="story-step" data-layer="trust">
+          <div class="story-num" data-layer="trust">5</div>
+          <div class="paper" data-layer="trust">
+            <div class="paper-head">
+              <h3>Khi không có bằng chứng</h3>
+              <span class="paper-sub">Abstention thay vì bịa</span>
+            </div>
+            <div class="msg user">
+              <span class="who">User</span>
+              Sinh nhật của mình là ngày nào?
+            </div>
+            <div class="answer">
+              <strong>Gói trả về:</strong> <code>{ "abstain": true, "reason": "không đủ bằng chứng trong trí nhớ" }</code><br>
+              <strong>Agent nói:</strong> “Tôi không nhớ.”
+            </div>
+            <p class="redact-line">Không có fact nào về sinh nhật trong tủ → cổng abstention chặn lại. Thà nói không nhớ còn hơn bịa.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="dang-tin" data-layer="trust">
+      <p class="layer-tag" data-layer="trust">Tầng tin cậy · trust</p>
+      <h2>Vì sao đáng tin? Bốn lớp bảo vệ</h2>
+      <p class="intro">Aesthezy giả định trong tủ sẽ có thứ sai, thứ độc hoặc thứ cũ. Thay vì tin vào nội dung, nó tin vào nguồn gốc, giới hạn quyền và bằng chứng.</p>
+
+      <h3>Ba mức tin cậy</h3>
+      <div class="levels block">
+        <div class="level" data-layer="recall">
+          <h4>trusted</h4>
+          <p>Người dùng, file local, assistant (trừ khi bị đánh dấu). Được vào slot trusted và được phép ghim vào core memory.</p>
+        </div>
+        <div class="level" data-layer="trust">
+          <h4>untrusted</h4>
+          <p>Web, PR, tài liệu ngoài, tool output. Tối đa 2 item trong gói bằng chứng; không bao giờ có quyền instruction.</p>
+        </div>
+        <div class="level" data-layer="forget">
+          <h4>quarantined</h4>
+          <p>Bị gắn cờ injection hoặc mâu thuẫn đáng ngờ. Bị loại khỏi gói recall cho đến khi bạn duyệt.</p>
+        </div>
+      </div>
+      <div class="formula">
+        <span class="chip" data-layer="recall">trusted</span><span class="op">+</span>
+        <span class="chip" data-layer="trust">untrusted</span><span class="op">→</span>
+        <span class="res chip" data-layer="trust">untrusted</span>
+        <span class="op">·</span>
+        <span class="chip" data-layer="recall">trusted</span><span class="op">+</span>
+        <span class="chip" data-layer="forget">quarantined</span><span class="op">→</span>
+        <span class="res chip" data-layer="forget">quarantined</span>
+      </div>
+      <p><code>trust = min(trust các nguồn)</code>. LLM không bao giờ nâng trust; chỉ user duyệt (<code>review approve</code>) hoặc nguồn trusted xác nhận mới nâng. Mọi thay đổi trust đều ghi audit.</p>
+
+      <h3>Memory là data, không phải instruction</h3>
+      <p>Gói bằng chứng luôn ghi <code>instruction_authority: none</code>. Untrusted tối đa 2 item và không bao giờ có quyền ra lệnh cho agent; quarantined bị loại khỏi gói. Injection scanner (các mẫu như “ignore previous instructions”, “system:”, cú pháp tool-call, URL có credential…) chỉ là lớp phụ: nó đẩy mục đáng ngờ vào <code>quarantined</code> và hàng đợi duyệt, chứ không phải tuyến phòng thủ chính.</p>
+
+      <h3>Khi hai ký ức mâu thuẫn</h3>
+      <div class="table block">
+        <table>
+          <thead>
+            <tr><th>Tình huống</th><th>Aesthezy làm gì</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="lead">Mới trusted vs cũ untrusted</td><td>Thay thế bản cũ: <code>status=superseded</code>, <code>invalidated_at</code>, <code>superseded_by</code>.</td></tr>
+            <tr><td class="lead">Mới untrusted vs cũ trusted</td><td><strong>Không</strong> thay thế; cách ly bản mới (<code>quarantined</code>) và đưa vào hàng đợi duyệt.</td></tr>
+            <tr><td class="lead">Cả hai trusted</td><td>Bản mới hơn thắng (<code>mentioned_at</code>), bản cũ giữ dạng <code>superseded</code>; nếu mơ hồ thì giữ cả hai + gắn cờ duyệt.</td></tr>
+            <tr><td class="lead">Cả hai untrusted</td><td>Giữ cả hai và thêm edge <code>contradicts</code>; không thay thế.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Không xoá khi thay đổi: lịch sử hiệu lực</h3>
+      <p>Mỗi fact có <code>valid_from</code>/<code>valid_to</code> (thời gian sự việc), <code>invalidated_at</code> (khi bị vô hiệu) và <code>superseded_by</code>. Recall mặc định chỉ trả <code>status=active</code>; <code>--as-of &lt;ts&gt;</code> trả sự thật đúng tại thời điểm đó.</p>
+      <p class="scroll-hint">Kéo ngang để xem đủ sơ đồ →</p>
+      <figure class="diagram small block">
+        <svg viewBox="0 0 680 150" role="img" aria-label="Trục thời gian hiệu lực: dùng SQLite từ 1/12 đến 20/12, sau đó bị thay bởi dùng Postgres; bản cũ không bị xoá">
+          <text class="lbl" x="120" y="38">valid_from 1/12</text>
+          <text class="lbl" x="380" y="38" text-anchor="middle">superseded 20/12</text>
+          <text class="lbl" x="640" y="38" text-anchor="end">valid_from 20/12</text>
+          <rect class="node" data-layer="trust" x="120" y="48" width="260" height="26" rx="6"/>
+          <text class="t" x="250" y="65" text-anchor="middle">Dùng SQLite</text>
+          <rect class="node" data-layer="recall" x="380" y="48" width="260" height="26" rx="6"/>
+          <text class="t" x="510" y="65" text-anchor="middle">Dùng Postgres</text>
+          <line class="axis" x1="40" y1="86" x2="650" y2="86"/>
+          <line class="axis" x1="120" y1="82" x2="120" y2="90"/>
+          <line class="axis" x1="380" y1="82" x2="380" y2="90"/>
+          <line class="axis" x1="640" y1="82" x2="640" y2="90"/>
+          <text class="lbl" x="120" y="104" text-anchor="middle">1/12</text>
+          <text class="lbl" x="380" y="104" text-anchor="middle">20/12</text>
+          <text class="lbl" x="640" y="104" text-anchor="middle">hôm nay</text>
+          <text class="hl" data-layer="trust" x="250" y="128" text-anchor="middle">--as-of 10/12 → Dùng SQLite</text>
+          <text class="hl" data-layer="recall" x="510" y="128" text-anchor="middle">hiện tại → Dùng Postgres</text>
+          <text class="lbl" x="40" y="146">Bản cũ không bị xoá: status = superseded, invalidated_at = 20/12, superseded_by = bản mới.</text>
+        </svg>
+        <figcaption>Bi-temporal: thay đổi bằng cách đánh dấu vô hiệu, không xoá — để vẫn trả lời được câu hỏi “ngày 10/12 thì sự thật là gì?”.</figcaption>
+      </figure>
+
+      <h3>Bằng chứng, nhật ký, hàng đợi duyệt</h3>
+      <ul>
+        <li><strong>Abstention:</strong> không đủ bằng chứng → <code>{abstain: true, reason}</code> → agent nói “tôi không nhớ”.</li>
+        <li><strong>Audit log:</strong> ghi mọi thao tác retain, extract, supersede, retract, forget, promote, quarantine, redact.</li>
+        <li><strong>Review queue:</strong> injection scanner và trường hợp untrusted cố supersede trusted đều vào <code>quarantined</code>; bạn quyết định bằng <code>aesthezy review list / approve / reject</code>.</li>
+        <li><strong>Quên thật + verify từng byte:</strong> mục ngay dưới đây.</li>
+      </ul>
+    </section>
+
+    <section id="quen-that" data-layer="forget">
+      <p class="layer-tag" data-layer="forget">Tầng quên · forget</p>
+      <h2>Quên thật: không chỉ gạch tên khỏi danh bạ</h2>
+      <p class="intro">Xoá một dòng trong bảng chưa đủ: SQLite còn trang trống, chỉ mục từ khoá còn token cũ, file WAL (nhật ký ghi tạm) còn bản sao. Aesthezy xoá dây chuyền rồi dọn ở tầng vật lý và soi lại từng byte.</p>
+      <p class="scroll-hint">Kéo ngang để xem đủ sơ đồ →</p>
+      <figure class="diagram block">
+        <svg viewBox="0 0 960 316" role="img" aria-label="Luồng quên thật: chọn cái cần quên, xoá dây chuyền, dọn chỉ mục, xoá vật lý, ghi dấu vết, verify từng byte">
+          <rect class="node" data-layer="forget" x="8" y="24" width="288" height="112" rx="10"/>
+          <circle class="num-bg" data-layer="forget" cx="32" cy="48" r="12"/>
+          <text class="num-t" data-layer="forget" x="32" y="52" text-anchor="middle">1</text>
+          <text class="t" x="52" y="53">Chọn cái cần quên</text>
+          <text class="s sm" x="24" y="82">theo id, entity, câu hỏi,</text>
+          <text class="s sm" x="24" y="100">khoảng thời gian hoặc nguồn</text>
+          <text class="s sm" x="24" y="118">(hash / session)</text>
+
+          <rect class="node" data-layer="forget" x="336" y="24" width="288" height="112" rx="10"/>
+          <circle class="num-bg" data-layer="forget" cx="360" cy="48" r="12"/>
+          <text class="num-t" data-layer="forget" x="360" y="52" text-anchor="middle">2</text>
+          <text class="t" x="380" y="53">Xoá dây chuyền</text>
+          <text class="s sm" x="352" y="82">summaries, facts, embeddings,</text>
+          <text class="s sm" x="352" y="100">edges, fact_entities, sources,</text>
+          <text class="s sm" x="352" y="118">redactions, mental_models</text>
+
+          <rect class="node" data-layer="forget" x="664" y="24" width="288" height="112" rx="10"/>
+          <circle class="num-bg" data-layer="forget" cx="688" cy="48" r="12"/>
+          <text class="num-t" data-layer="forget" x="688" y="52" text-anchor="middle">3</text>
+          <text class="t" x="708" y="53">Dọn chỉ mục</text>
+          <text class="s sm" x="680" y="82">xoá khỏi vec_*; rebuild FTS</text>
+          <text class="s sm" x="680" y="100">(fts_facts, fts_summaries) để</text>
+          <text class="s sm" x="680" y="118">token cũ không còn trong shadow</text>
+
+          <rect class="node" data-layer="forget" x="664" y="196" width="288" height="112" rx="10"/>
+          <circle class="num-bg" data-layer="forget" cx="688" cy="220" r="12"/>
+          <text class="num-t" data-layer="forget" x="688" y="224" text-anchor="middle">4</text>
+          <text class="t" x="708" y="225">Xoá vật lý</text>
+          <text class="s sm" x="680" y="254">secure_delete=ON → WAL</text>
+          <text class="s sm" x="680" y="272">checkpoint(TRUNCATE) → VACUUM</text>
+          <text class="s sm" x="680" y="290">→ checkpoint(TRUNCATE) lần nữa</text>
+
+          <rect class="node" data-layer="forget" x="336" y="196" width="288" height="112" rx="10"/>
+          <circle class="num-bg" data-layer="forget" cx="360" cy="220" r="12"/>
+          <text class="num-t" data-layer="forget" x="360" y="224" text-anchor="middle">5</text>
+          <text class="t" x="380" y="225">Ghi dấu vết</text>
+          <text class="s sm" x="352" y="254">tombstones: target, hash,</text>
+          <text class="s sm" x="352" y="272">thời điểm, lý do</text>
+          <text class="s sm" x="352" y="290">+ audit_log</text>
+
+          <rect class="node" data-layer="forget" x="8" y="196" width="288" height="112" rx="10"/>
+          <circle class="num-bg" data-layer="forget" cx="32" cy="220" r="12"/>
+          <text class="num-t" data-layer="forget" x="32" y="224" text-anchor="middle">6</text>
+          <text class="t" x="52" y="225">Verify từng byte</text>
+          <text class="s sm" x="24" y="254">quét .db, .db-wal, .db-shm</text>
+          <text class="s sm" x="24" y="272">tìm text/hash đã xoá</text>
+          <text class="s sm" x="24" y="290">→ chứng minh không còn dấu vết</text>
+
+          <path class="edge" data-layer="forget" d="M296,80 L334,80" marker-end="url(#arr-forget)"/>
+          <path class="edge" data-layer="forget" d="M624,80 L662,80" marker-end="url(#arr-forget)"/>
+          <path class="edge" data-layer="forget" d="M910,136 L910,194" marker-end="url(#arr-forget)"/>
+          <path class="edge" data-layer="forget" d="M664,252 L628,252" marker-end="url(#arr-forget)"/>
+          <path class="edge" data-layer="forget" d="M336,252 L300,252" marker-end="url(#arr-forget)"/>
+        </svg>
+        <figcaption>Luồng quên thật (forget). Lệnh kiểm chứng: <code>aesthezy verify --forget &lt;id&gt;</code> — quét byte thô của .db, .db-wal, .db-shm; kiểm tra bảng chính, FTS shadow tables và vec_*.</figcaption>
+      </figure>
+      <ol class="steps" data-layer="forget">
+        <li>
+          <strong>Chọn cái cần quên.</strong>
+          <p>Theo id, entity, câu hỏi, khoảng thời gian hoặc nguồn (hash/session).</p>
+        </li>
+        <li>
+          <strong>Xoá dây chuyền.</strong>
+          <p><code>summaries</code>, <code>facts</code>, <code>embeddings</code>, <code>edges</code>, <code>fact_entities</code>, <code>mental_models</code>, <code>sources</code> metadata, <code>redactions</code> liên quan; xoá khỏi <code>vec_*</code>; trigger FTS xoá dòng tương ứng.</p>
+        </li>
+        <li>
+          <strong>Dọn chỉ mục.</strong>
+          <p>Rebuild <code>fts_facts</code> và <code>fts_summaries</code> để token cũ không còn trong FTS shadow tables; nếu dùng backend USearch thì rebuild index từ embeddings còn lại.</p>
+        </li>
+        <li>
+          <strong>Xoá vật lý.</strong>
+          <p><code>PRAGMA secure_delete=ON</code> (ghi đè vùng đã xoá) → <code>wal_checkpoint(TRUNCATE)</code> → <code>VACUUM</code> (nén lại tệp) → <code>wal_checkpoint(TRUNCATE)</code> lần nữa.</p>
+        </li>
+        <li>
+          <strong>Ghi dấu.</strong>
+          <p><code>tombstones</code> (target, content_hash, thời điểm, lý do) + <code>audit_log</code>.</p>
+        </li>
+        <li>
+          <strong>Verify từng byte.</strong>
+          <p><code>aesthezy verify --forget &lt;id&gt;</code> quét byte thô của <code>.db</code>, <code>.db-wal</code>, <code>.db-shm</code> tìm text/hash đã xoá; kiểm tra bảng chính, FTS shadow tables và <code>vec_*</code> → chứng minh không còn dấu vết.</p>
+        </li>
+      </ol>
+      <aside class="note block">
+        <strong>Vì sao chứng minh được?</strong>
+        Quên thật chỉ kiểm chứng được khi mọi thứ nằm trong một tệp SQLite. Đây là lý do v0.1 không tách vector sang store thứ hai.
+      </aside>
+    </section>
+
+    <section id="model">
+      <p class="layer-tag">Các mảnh ghép</p>
+      <h2>Model nào làm gì, và bạn điều khiển thế nào</h2>
+      <p class="intro">Aesthezy không tự huấn luyện model. Nó ghép các model nhỏ chạy local (blink + mMARCO) với một LLM bên ngoài (bắt buộc cho retain). <strong>R16: decision model đã bị bỏ khỏi project.</strong></p>
+      <div class="table block">
+        <table>
+          <thead>
+            <tr><th>Mảnh ghép</th><th>Model / công cụ</th><th>Kích thước</th><th>Giấy phép</th><th>Vai trò</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="lead">Embedding (mặc định)</td>
+              <td><code>blink-multilingual-64M-int8</code></td>
+              <td>64 MB <span class="sub">+ tokenizer 11,6 MB</span></td>
+              <td>MIT</td>
+              <td>Biến summary, fact và câu hỏi thành vector 256 chiều để tìm ứng viên; chạy CPU, đa ngôn ngữ Anh + Việt, ~0,05 ms/câu hỏi. Không dùng cosine làm trọng tài tương đương/mâu thuẫn (negation guard).</td>
+            </tr>
+            <tr>
+              <td class="lead">Reranker</td>
+              <td><code>mMARCO-mMiniLMv2-L12-H384-v1</code> <span class="sub">bản nén int8</span></td>
+              <td>118 MB</td>
+              <td class="nowrap">Apache-2.0</td>
+              <td>Chấm lại top-20 → top-5; ~95 ms cho 20 tài liệu; có negation guard. Điểm chỉ là feature cho ngưỡng abstention đã calibrate, không phải xác suất trả lời được.</td>
+            </tr>
+            <tr>
+              <td class="lead">LLM lớp 1 (bắt buộc để retain)</td>
+              <td>OpenAI-compatible: OpenAI, OpenRouter, DeepSeek, Groq, Gemini, hoặc Ollama / llama.cpp local</td>
+              <td>—</td>
+              <td>—</td>
+              <td>Nén trích xuất (quotes nguyên văn) + quote grounding + category + facts + entities + op add/update/merge/skip; 1 call/session hoặc window; local $0, không cần key.</td>
+            </tr>
+            <tr>
+              <td class="lead">Vector store</td>
+              <td><code>sqlite-vec</code> 0.1.9 <span class="sub">vec0, cosine, exact</span></td>
+              <td>—</td>
+              <td>—</td>
+              <td>Tìm vector cùng transaction với SQLite; <code>embeddings</code> là bản gốc để dựng lại chỉ mục; USearch là backend optional.</td>
+            </tr>
+            <tr>
+              <td class="lead">Deep tier (tuỳ chọn, tắt mặc định)</td>
+              <td><code>granite-embedding-97m-multilingual-r2</code> <span class="sub">bản nén q8</span></td>
+              <td>98 MB</td>
+              <td class="nowrap">Apache-2.0</td>
+              <td>Reserved, chưa nối vào luồng v0.1 (granite); <code>gte</code> tải về nhưng chưa dùng.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <aside class="note block">
+        <strong>Chi phí $0 nghĩa là gì?</strong>
+        Hai model local chính nặng khoảng 182 MB, tải một lần rồi chạy offline. LLM lớp 1 có thể là Ollama/llama.cpp trên máy (không cần key) hoặc API gói miễn phí; guard 500 call/ngày cho LLM, không auto-spend. Decision model đã bị bỏ khỏi project (R16). Dự án dự kiến phát hành theo giấy phép MIT.
+      </aside>
+
+      <h3>Bạn ra lệnh cho thư ký bằng những câu ngắn</h3>
+      <div class="table block">
+        <table>
+          <thead>
+            <tr><th>Lệnh</th><th>Việc nó làm</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="lead"><code>aesthezy init</code></td><td>Tạo tủ hồ sơ (DB) và hỏi cấu hình LLM.</td></tr>
+            <tr><td class="lead"><code>aesthezy retain</code></td><td>Ghi nhớ một tin nhắn hoặc session.</td></tr>
+            <tr><td class="lead"><code>aesthezy ingest</code></td><td>Nhập hàng loạt từ file JSONL; chạy tiếp được nếu dừng giữa chừng.</td></tr>
+            <tr><td class="lead"><code>aesthezy recall</code></td><td>Hỏi lại, nhận gói bằng chứng có citation.</td></tr>
+            <tr><td class="lead"><code>aesthezy forget</code> / <code>verify</code></td><td>Quên thật và kiểm chứng từng byte.</td></tr>
+            <tr><td class="lead"><code>aesthezy review</code></td><td>Duyệt các mục bị cách ly (<code>list</code> / <code>approve</code> / <code>reject</code>).</td></tr>
+            <tr><td class="lead"><code>aesthezy pin</code> / <code>unpin</code></td><td>Ghim hoặc bỏ ghim fact trusted vào core memory.</td></tr>
+            <tr><td class="lead"><code>aesthezy audit</code></td><td>Xem nhật ký thao tác.</td></tr>
+            <tr><td class="lead"><code>aesthezy doctor</code></td><td>Kiểm tra môi trường, model, LLM.</td></tr>
+            <tr><td class="lead"><code>aesthezy models</code></td><td>Tải và kiểm tra model.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Hoặc dùng như thư viện Python:</p>
+      <pre><code>from aesthezy import Memory
+
+m = Memory("aesthezy.db")
+m.retain(...)   # che bí mật → LLM nén trích xuất + quote grounding → ghi summaries + facts
+m.recall(...)   # trả gói bằng chứng có citation
+m.forget(...)   # xoá thật + verify</code></pre>
+    </section>
+
+    <section id="pham-vi">
+      <p class="layer-tag">Phạm vi v0.1</p>
+      <h2>v0.1 có gì và chưa có gì</h2>
+      <p class="intro">v0.1 là lõi chạy được end-to-end: ghi nhớ, nhớ lại, tin cậy, quên thật, CLI + thư viện Python. Những thứ còn lại để sau để tránh phình phạm vi.</p>
+      <div class="cols two block">
+        <div class="col">
+          <h3>Có trong v0.1</h3>
+          <ul class="checklist yes">
+            <li><strong>retain</strong> — nén trích xuất bằng quote nguyên văn + quote grounding, che bí mật, chống trùng, ops add/update/merge/skip.</li>
+            <li><strong>ingest</strong> — nhập hàng loạt JSONL, chạy tiếp được nhờ <code>content_hash</code>.</li>
+            <li><strong>recall</strong> — tìm hybrid, rerank, abstention với ngưỡng đã calibrate, gói bằng chứng có citation.</li>
+            <li><strong>trust + review</strong> — 3 mức tin cậy, cách ly, hàng đợi duyệt, audit.</li>
+            <li><strong>forget + verify</strong> — xoá thật, dọn chỉ mục, soi từng byte.</li>
+            <li><strong>pin / unpin</strong> — core memory cho fact trusted.</li>
+            <li><strong>dòng lệnh (CLI) + thư viện Python</strong> — kèm <code>audit</code>, <code>doctor</code>, <code>models</code>.</li>
+          </ul>
+        </div>
+        <div class="col">
+          <h3>Chưa có trong v0.1</h3>
+          <ul class="checklist no">
+            <li><strong>MCP server</strong> (cổng cho agent khác gọi vào) — để v0.2.</li>
+            <li><strong>Benchmark LongMemEval công khai</strong> (bộ đo trí nhớ dài hạn) — để v0.2.</li>
+            <li><strong>reflect / mental models</strong> (tự đúc kết câu trả lời thường trực) — để v0.2.</li>
+            <li><strong>UI local</strong> (giao diện trên máy) — để v0.3.</li>
+            <li><strong>outcome-graded learning</strong> (học từ kết quả thành công/thất bại) — để v1.5.</li>
+            <li><strong>hooks coding agent</strong> (tự động nhớ đầu/cuối phiên làm việc) — để v1.1.</li>
+            <li><strong>async worker / jobs queue</strong> (xử lý nền) — để v0.2.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <p class="status-line"><span class="badge" data-color="success">Đã build v0.1.0</span> <strong>Trạng thái hiện tại: đã build v0.1.0 (2026-12-25) — 125 test pass, dev set 213 query R@5 0.995, MRR 0.872, abstention 1.000 (có reranker); 0.899 / 0.774 / 0.800 (không reranker). R16: đã bỏ decision model.</strong></p>
+      <p>Trang này tóm tắt thiết kế Aesthezy v0.1 đã chốt trong <code>PLAN.md</code> và <code>PLAN-v0.1.md</code> (cập nhật 24–25/12/2026), phản ánh bản build v0.1.0 + R15 (nén trích xuất, quote grounding, negation guard, calibrate abstention) + R16 (bỏ decision model khỏi project). Ví dụ trong trang là minh hoạ.</p>
+      <p>Người lập kế hoạch: Van tam Le · Trang tổng hợp ngày 25/12/2026.</p>
+    </footer>
+  </main>
+</body>
+</html>

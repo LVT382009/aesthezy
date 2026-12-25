@@ -1,0 +1,146 @@
+"""SQLite connection, schema init, audit helpers."""
+from __future__ import annotations
+
+import calendar
+import json
+import re
+import sqlite3
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import config
+
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+
+def now_ts() -> int:
+    return int(time.time())
+
+
+def parse_ts(value: Any, default: int | None = None) -> int:
+    """Parse epoch seconds/ms, ISO strings, or LongMemEval-style timestamps."""
+    if value is None or value == "":
+        return now_ts() if default is None else default
+    if isinstance(value, bool):
+        return now_ts() if default is None else default
+    if isinstance(value, (int, float)):
+        v = float(value)
+        if v > 1e12:
+            v = v / 1000.0
+        return int(v)
+    s = str(value).strip()
+    if not s:
+        return now_ts() if default is None else default
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        return parse_ts(float(s), default)
+    # LongMemEval: "2023/05/20 (Sat) 02:21" or "2023/05/20 (Sat) 02:21:00"
+    m = re.match(r"^(\d{4})/(\d{1,2})/(\d{1,2})(?:\s*\([^)]*\))?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?", s)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        hh = int(m.group(4) or 0)
+        mm = int(m.group(5) or 0)
+        ss = int(m.group(6) or 0)
+        return int(calendar.timegm(datetime(y, mo, d, hh, mm, ss).timetuple()))
+    iso = s.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M", "%Y/%m/%d"):
+        try:
+            dt = datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
+            return int(dt.timestamp())
+        except ValueError:
+            continue
+    return now_ts() if default is None else default
+
+
+def fmt_ts(ts: int | None) -> str:
+    if not ts:
+        return ""
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def connect(path: str | Path, load_vec: bool = True) -> sqlite3.Connection:
+    p = Path(path)
+    if str(p) != ":memory:":
+        p.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(p), timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA secure_delete=ON")
+    if load_vec:
+        try:
+            import sqlite_vec  # type: ignore
+
+            conn.enable_load_extension(True)
+            sqlite_vec.load(conn)
+            conn.enable_load_extension(False)
+        except Exception as exc:  # pragma: no cover - environment dependent
+            raise RuntimeError(
+                "sqlite-vec could not be loaded. Install it with: pip install sqlite-vec==0.1.9"
+            ) from exc
+    return conn
+
+
+def init_db(path: str | Path) -> sqlite3.Connection:
+    conn = connect(path)
+    schema = SCHEMA_PATH.read_text(encoding="utf-8")
+    conn.executescript(schema)
+    now = now_ts()
+    conn.execute(
+        "INSERT OR IGNORE INTO banks(id, name, config, created_at) VALUES (?, ?, '{}', ?)",
+        ("default", "default", now),
+    )
+    for key, value in config.DEFAULTS.items():
+        conn.execute(
+            "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
+            (key, json.dumps(value, ensure_ascii=False)),
+        )
+    conn.commit()
+    return conn
+
+
+def ensure_bank(conn: sqlite3.Connection, bank_id: str) -> None:
+    conn.execute(
+        "INSERT OR IGNORE INTO banks(id, name, config, created_at) VALUES (?, ?, '{}', ?)",
+        (bank_id, bank_id, now_ts()),
+    )
+
+
+def audit(
+    conn: sqlite3.Connection,
+    action: str,
+    actor: str | None = None,
+    target_type: str | None = None,
+    target_id: Any = None,
+    detail: dict[str, Any] | None = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO audit_log(ts, action, actor, target_type, target_id, detail) VALUES (?,?,?,?,?,?)",
+        (
+            now_ts(),
+            action,
+            actor,
+            target_type,
+            None if target_id is None else str(target_id),
+            json.dumps(detail or {}, ensure_ascii=False, default=str),
+        ),
+    )
+
+
+def db_path_from_arg(path: str | None) -> Path:
+    if path:
+        return Path(path).expanduser()
+    env = __import__("os").environ.get("AESTHEZY_DB")
+    if env:
+        return Path(env).expanduser()
+    return Path.cwd() / "aesthezy.db"

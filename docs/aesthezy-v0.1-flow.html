@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Aesthezy v0.1 — Sơ đồ hoạt động (R16: bỏ decision model)</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #111820;
+    --panel2: #0f151c;
+    --line: #2a3644;
+    --text: #e6edf3;
+    --muted: #9aa7b4;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --amber: #d29922;
+    --red: #f85149;
+    --purple: #bc8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  }
+  .page { width: 1500px; padding: 42px 54px 50px; }
+  h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -0.5px; }
+  .sub { color: var(--muted); font-size: 13.5px; line-height: 1.55; margin-bottom: 18px; }
+  .sub b { color: var(--text); }
+  .badges { margin-bottom: 8px; }
+  .badge {
+    display: inline-block;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin: 0 6px 6px 0;
+    background: #0f151c;
+  }
+  .badge.red { color: #ffb4ae; border-color: #5a2a2a; background: #2a1212; }
+  .badge.blue { color: #9ecbff; border-color: #1f4d7a; background: #0f1d2e; }
+  .badge.green { color: #8ee99e; border-color: #1f5a32; background: #0f2116; }
+  .section { margin-top: 26px; }
+  .section-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 16px;
+  }
+  .section-title .num { color: var(--blue); }
+  .section-title .tag { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 10px; }
+  .flow { display: flex; flex-direction: column; }
+  .row { display: grid; grid-template-columns: 560px 64px 1fr; align-items: stretch; }
+  .box {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 12px 15px;
+    position: relative;
+  }
+  .box .step { font-size: 11px; color: var(--muted); margin-bottom: 3px; letter-spacing: 0.4px; }
+  .box .title { font-size: 14.5px; font-weight: 700; margin-bottom: 5px; }
+  .box .desc { font-size: 12px; color: #c9d1d9; line-height: 1.55; }
+  .box .desc code, .note code, .card code {
+    background: #1a2330;
+    color: #d6e2ee;
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-size: 11px;
+  }
+  .box.blue { border-color: #1f4d7a; box-shadow: inset 3px 0 0 var(--blue); }
+  .box.green { border-color: #1f5a32; box-shadow: inset 3px 0 0 var(--green); }
+  .box.amber { border-color: #5a4318; box-shadow: inset 3px 0 0 var(--amber); }
+  .box.red { border-color: #5a2a2a; box-shadow: inset 3px 0 0 var(--red); }
+  .box.start { background: #0f151c; border-style: dashed; }
+  .arrow { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 20px; }
+  .notes { padding: 5px 0 5px 8px; display: flex; flex-direction: column; gap: 5px; justify-content: center; }
+  .note { font-size: 11.5px; color: #b8c4d0; line-height: 1.45; }
+  .note::before { content: "→ "; color: var(--muted); }
+  .note b { color: var(--text); font-weight: 600; }
+  .note.warn { color: #f0c674; }
+  .note.bad { color: #ff9b95; }
+  .note.good { color: #8ee99e; }
+  .gap { height: 12px; }
+  .footer { margin-top: 30px; border-top: 1px solid var(--line); padding-top: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 13px 15px; background: var(--panel2); }
+  .card h3 { margin: 0 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+  .card ul { margin: 0; padding-left: 17px; font-size: 11.5px; line-height: 1.65; color: #c9d1d9; }
+  .card li b { color: var(--text); }
+  .card.red { border-color: #5a2a2a; }
+  .card.red h3 { color: #ffb4ae; }
+  .pill { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #1a2330; color: #c9d1d9; font-size: 10.5px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Aesthezy v0.1 — Cách thức hoạt động</h1>
+  <div class="sub">
+    Sau <b>R16</b>: <b>đã bỏ decision model</b> khỏi project · LLM nén trích xuất + quote grounding · embedding chỉ tìm ứng viên · reranker chỉ xếp hạng · abstention bằng threshold calibrated.
+  </div>
+  <div class="badges">
+    <span class="badge blue">1 file SQLite</span>
+    <span class="badge blue">không lưu raw</span>
+    <span class="badge green">blink 256-d</span>
+    <span class="badge green">mMARCO reranker</span>
+    <span class="badge red">decision model: ĐÃ BỎ</span>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span class="num">1.</span> LUỒNG GHI (RETAIN) — CẮT TỈA &amp; KIỂM CHỨNG GỐC <span class="tag">raw → memory đã nén, có nguồn</span></div>
+    <div class="flow">
+      <div class="row">
+        <div class="box start">
+          <div class="title">Tin nhắn / Dữ liệu thô</div>
+          <div class="desc">user · assistant · tool · doc · note</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note">Mọi thứ đi vào đây đều được coi là <b>data, không phải instruction</b>.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box amber">
+          <div class="step">BƯỚC 1</div>
+          <div class="title">Redact Secret / PII</div>
+          <div class="desc">Che API key, private key, mật khẩu/token, email/phone (tuỳ cấu hình) → <code>[REDACTED:kind]</code>.</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note">Secret <b>không tới LLM</b>, không chạm đĩa.</div>
+          <div class="note"><code>redactions</code> chỉ ghi loại + vị trí, không ghi giá trị gốc.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box amber">
+          <div class="step">BƯỚC 2</div>
+          <div class="title">Preflight ping LLM</div>
+          <div class="desc">Gửi 1 request nhỏ kiểm tra model có phản hồi JSON trước khi làm việc.</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note warn">Fail → <code>LLM preflight check failed</code>, <b>không ghi gì</b>.</div>
+          <div class="note">Tắt bằng <code>llm.preflight=false</code> hoặc <code>--no-preflight</code>.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box blue">
+          <div class="step">BƯỚC 3</div>
+          <div class="title">LLM Extractive Compression — prompt v3</div>
+          <div class="desc">Đọc hội thoại + existing memories. Trả <code>quotes[]</code> là các span <b>nguyên văn</b> (xoá filler/hedge/lặp/process chatter; giữ số, tên, ngày, cam kết, phủ định, identifier), <code>facts[]</code> có <code>quote</code>, <code>category</code>, <code>entities[]</code>, <code>op</code> add/update/merge/skip.</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note"><b>DELETE, DO NOT REWRITE</b> — không viết lại summary.</div>
+          <div class="note">Existing memories trong prompt → LLM tự chọn <code>add/update/merge/skip</code>.</div>
+          <div class="note">1 call / session hoặc window 20 tin.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box blue">
+          <div class="step">BƯỚC 4</div>
+          <div class="title">Kiểm chứng trong RAM (code + toán)</div>
+          <div class="desc"><code>_find_quote</code>: exact substring → case/whitespace repair → trả đúng substring gốc. Quote sai → drop span/fact. Summary = các quote hợp lệ nối <code>" … "</code> ≤200 từ; fallback summary cũ nếu không còn quote.</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note good"><b>Không lưu raw / quotes vào DB.</b></div>
+          <div class="note">Audit <code>summary_source</code> + <code>quote_stats</code>.</div>
+          <div class="note">Fact thiếu quote (legacy) giữ + đếm <code>facts_unquoted</code>.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box blue">
+          <div class="step">BƯỚC 5</div>
+          <div class="title">Áp dụng op + guard</div>
+          <div class="desc">merge / update / skip / add; negation guard (không gộp “X” với “không X”); multi-valued guard; trust policy; update → supersede fact cũ + summary cũ; injection scan summary/fact → quarantine.</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note">Links deterministic: temporal / semantic / entity / causal / supersedes / contradicts.</div>
+          <div class="note">Entity resolution từ <code>entities[]</code>.</div>
+          <div class="note">Không hard-delete — chỉ <code>forget</code> mới xoá thật.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box green">
+          <div class="step">BƯỚC 6</div>
+          <div class="title">Embed &amp; lưu SQLite</div>
+          <div class="desc">blink 256-d cho summary + fact; ghi <code>summaries</code>, <code>facts</code>, <code>sources</code> metadata, <code>embeddings</code>, <code>edges</code>, <code>audit</code>.</div>
+        </div>
+        <div class="arrow">✓</div>
+        <div class="notes">
+          <div class="note good"><b>1 file .db</b> — raw bị xoá khỏi RAM, không có bảng raw.</div>
+          <div class="note"><code>sources</code> chỉ giữ hash / thời gian / actor / session / trust.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span class="num">2.</span> LUỒNG ĐỌC (RECALL) — TÌM KIẾM &amp; CHỐNG BỊA CHUYỆN <span class="tag">query → evidence packet có citation</span></div>
+    <div class="flow">
+      <div class="row">
+        <div class="box start">
+          <div class="title">Câu hỏi từ Agent</div>
+          <div class="desc">query · optional category · optional as_of</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note">Không có câu trả lời nào được sinh ở đây — chỉ trả bằng chứng.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box green">
+          <div class="step">BƯỚC 1</div>
+          <div class="title">Tìm kiếm hybrid 5 kênh</div>
+          <div class="desc">BM25 FTS (facts + summaries) + blink dense + entity hint + time hint + graph 1-hop → RRF (dense-heavy 0.8).</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note">Trust layer: untrusted/quarantined, bounded occupancy.</div>
+          <div class="note">Core memory: pinned trusted facts + category boost.</div>
+          <div class="note">Unaccented VI → BM25-heavy, bỏ rerank.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box green">
+          <div class="step">BƯỚC 2</div>
+          <div class="title">Reranker mMARCO</div>
+          <div class="desc">Chấm lại top-20 → giữ top-5. <b>Chỉ xếp hạng</b>, không phải xác suất answerability.</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note">Negation guard: query có phủ định → bỏ rerank.</div>
+          <div class="note">~95 ms cho 20 tài liệu.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box amber">
+          <div class="step">BƯỚC 3</div>
+          <div class="title">Abstention gate — chỉ threshold</div>
+          <div class="desc">Có rerank: <code>tau_rerank=0.53</code>; không rerank: <code>tau_dense=0.31</code> (calibrated trên dev set, ngân sách false-abstain ≤2%).</div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="notes">
+          <div class="note warn">Dưới ngưỡng → <code>{abstain: true, reason}</code> — “Tôi không nhớ”.</div>
+          <div class="note bad"><b>Không còn decision model / <code>check_abstention</code>.</b></div>
+          <div class="note">Lexical-only VI: BM25 rank 1 → không abstain.</div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="row">
+        <div class="box green">
+          <div class="step">BƯỚC 4</div>
+          <div class="title">Token budget + citations</div>
+          <div class="desc">Cắt theo trần 6.000 token (chỉnh 4k–8k); mỗi item có citation <code>[fact:id | ts | speaker | trust | category]</code>; header <code>instruction_authority: none</code>.</div>
+        </div>
+        <div class="arrow">✓</div>
+        <div class="notes">
+          <div class="note good"><b>Evidence packet → agent đọc.</b></div>
+          <div class="note">Agent không bị memory ra lệnh.</div>
+          <div class="note">Không đủ chắc → abstain thay vì bịa.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="card red">
+      <h3>Đã bỏ khỏi v0.1 (R16)</h3>
+      <ul>
+        <li><b>Decision model</b> (Gemini Decision 1 + heuristic provider)</li>
+        <li><code>decide.py</code>, <code>decision_cache</code>, <code>decision.*</code>, <code>GEMINI_API_KEY</code>, <code>--gemini-key</code></li>
+        <li><b>Importance scoring</b> trong retain (cột <code>importance</code> giữ cho v1.5)</li>
+        <li><code>gte</code> / <code>granite</code>: reserved, chưa nối vào luồng</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Hằng số / ngưỡng hiện tại</h3>
+      <ul>
+        <li><code>tau_rerank=0.53</code> · <code>tau_dense=0.31</code> · <code>dedup.max_distance=0.15</code></li>
+        <li><code>llm.batch_messages=20</code> · <code>recall.token_budget=6000</code></li>
+        <li><code>recall.rerank_pool=20</code> · <code>recall.rerank_keep=5</code></li>
+        <li><code>retain.existing_max_facts=30</code> · <code>retain.existing_max_summaries=5</code></li>
+        <li>Fact legacy không có <code>op</code>: rule đơn giản trong retain (không phải model).</li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>
