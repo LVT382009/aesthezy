@@ -2532,8 +2532,9 @@ m.forget(...)   # xoá thật + verify</code></pre>
             <li><strong>retain</strong> — nén trích xuất bằng quote nguyên văn + quote grounding, che bí mật, chống trùng, ops add/update/merge/skip.</li>
             <li><strong>ingest</strong> — nhập hàng loạt JSONL, chạy tiếp được nhờ <code>content_hash</code>.</li>
             <li><strong>recall</strong> — tìm hybrid, rerank, abstention với ngưỡng đã calibrate, gói bằng chứng có citation.</li>
-            <li><strong>trust + review</strong> — 3 mức tin cậy, cách ly, hàng đợi duyệt, audit.</li>
+            <li><strong>trust + review</strong> — 3 mức tin cậy, cách ly, hàng đợi duyệt (kể cả update/merge trusted chờ duyệt), audit.</li>
             <li><strong>forget + verify</strong> — xoá thật, dọn chỉ mục, soi từng byte.</li>
+            <li><strong>undo</strong> — hoàn tác lần retain gần nhất (xoá fact/summary mới, khôi phục supersede + merge text).</li>
             <li><strong>pin / unpin</strong> — core memory cho fact trusted.</li>
             <li><strong>TUI dẫn dắt</strong> — chạy <code>aesthezy</code> không cần lệnh: wizard cấu hình DB + LLM, 6 tab Tổng quan / Ghi nhớ / Nhớ lại / Ký ức / Lịch sử / Cài đặt, pin / review / forget bằng nút bấm, toggle Streaming (SSE), max output tokens, timezone, Rebuild index và Hoàn tác lần ghi cuối.</li>
             <li><strong>dòng lệnh (CLI) + thư viện Python</strong> — kèm <code>audit</code>, <code>doctor</code>, <code>models</code>.</li>
