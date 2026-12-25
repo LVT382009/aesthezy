@@ -14,7 +14,7 @@ Local-first, single-file agent memory. LLM-summarized, categorized, provenance-t
 ## Requirements
 
 - Python 3.10+ (tested on 3.12, Windows 10)
-- An LLM endpoint for `retain`: an OpenAI-compatible endpoint (local Ollama / llama.cpp = $0, or any free-tier API) **or** a Capy API key + project ID (Capy Threads API adapter)
+- An OpenAI-compatible LLM endpoint for `retain` (local Ollama / llama.cpp = $0, or any free-tier API)
 
 ## Install
 
@@ -77,29 +77,6 @@ Or edit `~/.aesthezy/config.json`:
   }
 }
 ```
-
-## LLM providers
-
-`llm.provider` is `openai` by default (any OpenAI-compatible `/chat/completions` endpoint). Set it to `capy` to use **Capy's Threads API** instead — Capy has no `/chat/completions` route.
-
-```json
-{
-  "llm": {
-    "provider": "capy",
-    "base_url": "https://api.capy.ai/api/v1",
-    "model": "particle/particle-1",
-    "api_key": "capy_...",
-    "capy_project_id": "proj_...",
-    "capy_reasoning_mode": "none"
-  }
-}
-```
-
-- The TUI auto-detects Capy when the Base URL contains `api.capy.ai` and shows a **Project ID** field. `aesthezy doctor` reports provider, base URL, whether the project ID is set, and whether the model is present/free.
-- Env overrides: `AESTHEZY_LLM_PROVIDER=capy`, `CAPY_PROJECT_ID`, `AESTHEZY_LLM_API_KEY`, `AESTHEZY_CAPY_REASONING_MODE`. CLI: `aesthezy init --llm-provider capy --llm-base-url https://api.capy.ai/api/v1 --llm-model particle/particle-1 --capy-project-id proj_...`.
-- **How it works:** each `retain` creates one Capy thread (`POST /threads` with an idempotent `requestId`), polls `GET /threads/{id}` with backoff until `idle`, pages `GET /threads/{id}/messages`, takes the last assistant message, and extracts the JSON object through the same validation path as OpenAI mode. `ping()` only checks `GET /models` (no thread/cost); set `llm.capy_ping_thread=true` to test a real thread.
-- **Limits:** Capy mode is slower than a direct chat endpoint, each retain is an agent run on Capy servers, and non-free models spend Capy credits — `particle/particle-1` is the free model. Capy may log prompts, so redaction still runs before the call. `capy_project_id` is required; `capy_timeout_s` defaults to 180s. A failed Capy call writes nothing to the DB.
-- `provider: "openai"` (NVIDIA / Kilo / OpenRouter / Ollama) is unchanged.
 
 ## Models
 
@@ -188,7 +165,6 @@ index.rebuild(m.conn)
 
 - **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 4096). The client auto-doubles once when `finish_reason=length`, then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
-- **Capy mode errors**: `Capy projectId is required` → set `llm.capy_project_id` or `CAPY_PROJECT_ID` (create/select a project at capy.ai); `Capy HTTP 401` → check the `capy_...` key; `Capy HTTP 404` → check base URL is `https://api.capy.ai/api/v1`; `Capy model ... not found in /models` → use an available model such as `particle/particle-1`.
 - **Decision model**: removed in R16. There is no `GEMINI_API_KEY`, `decision_cache`, or `--gemini-key`; `--offline` disables the LLM (retain errors, recall of existing data still works).
 - **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); retry later or switch `llm.model` (e.g. `kilo-auto/free`). A failed LLM call writes nothing.
 - **`retain` fails with `LLM preflight check failed`**: the model did not answer the test request (bad key, wrong model id, 429/5xx, or unreachable endpoint). Fix the endpoint/model, or set `llm.preflight=false` / pass `--no-preflight` to skip the check.

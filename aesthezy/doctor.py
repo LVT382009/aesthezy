@@ -52,9 +52,7 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
 
     if conn is not None:
         llm_cfg = config.resolve_llm_config(conn, offline=offline)
-        provider = str(llm_cfg.get("provider") or "openai")
         out["llm"] = {
-            "provider": provider,
             "configured": llm_cfg["configured"],
             "enabled": llm_cfg["enabled"],
             "base_url": llm_cfg["base_url"],
@@ -62,47 +60,19 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
             "has_api_key": bool(llm_cfg["api_key"]),
             "required_for_retain": True,
             "max_calls_per_day": llm_cfg["max_calls_per_day"],
-            "capy_project_id_set": bool(llm_cfg.get("capy_project_id")),
-            "capy_reasoning_mode": llm_cfg.get("capy_reasoning_mode"),
         }
         if not llm_cfg["configured"]:
             out["warnings"].append("LLM provider not configured — retain will error (LLM required for retain)")
         elif offline:
             out["warnings"].append("offline mode: retain disabled, recall of existing DB still works")
-        if provider == "capy" and not llm_cfg.get("capy_project_id"):
-            out["warnings"].append("Capy projectId not set — retain will error (set llm.capy_project_id or CAPY_PROJECT_ID)")
-        client = LLMClient(conn, cfg=llm_cfg) if llm_cfg["enabled"] else None
-        if provider == "capy" and llm_cfg["enabled"] and llm_cfg["configured"]:
-            try:
-                info = client.capy_model_info() if client is not None else {}
-                billing = str(info.get("billing") or "")
-                out["llm"]["capy_model"] = {
-                    "id": info.get("id"),
-                    "billing": billing,
-                    "free": billing.strip().lower() == "free",
-                    "present": True,
-                }
-            except LLMError as exc:
-                out["llm"]["capy_model"] = {"present": False, "error": str(exc)[:200]}
         if ping and llm_cfg["enabled"]:
             try:
-                res = client.ping() if client is not None else {}
+                client = LLMClient(conn, cfg=llm_cfg)
+                res = client.ping()
                 out["llm"]["ping"] = {"ok": True, "response": res}
-                if provider == "capy":
-                    out["llm"]["capy_model"] = {
-                        "id": res.get("model"),
-                        "billing": res.get("billing"),
-                        "free": bool(res.get("free")),
-                        "present": True,
-                    }
             except LLMError as exc:
                 out["llm"]["ping"] = {"ok": False, "error": str(exc)[:300]}
                 out["warnings"].append("LLM ping failed: " + str(exc)[:160])
-        capy_model = out["llm"].get("capy_model")
-        if isinstance(capy_model, dict) and capy_model.get("present") and not capy_model.get("free"):
-            out["warnings"].append(
-                "Capy model billing is not Free — retain may spend Capy credits"
-            )
         conn.close()
     else:
         out["llm"] = {"configured": False, "enabled": False, "required_for_retain": True}

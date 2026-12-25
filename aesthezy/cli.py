@@ -67,22 +67,12 @@ def cmd_init(args: argparse.Namespace) -> int:
         val = getpass.getpass(f"LLM API key (current: {cur}; Enter to keep): ").strip()
         if val:
             llm_cfg["api_key"] = val
-    base_url = str(llm_cfg.get("base_url") or "")
-    provider = args.llm_provider or llm_cfg.get("provider") or ("capy" if "api.capy.ai" in base_url.lower() else "openai")
-    llm_cfg["provider"] = provider
-    if args.capy_project_id is not None:
-        llm_cfg["capy_project_id"] = args.capy_project_id
-    elif interactive and provider == "capy":
-        val = input(f"Capy projectId [{llm_cfg.get('capy_project_id', '')}]: ").strip()
-        if val:
-            llm_cfg["capy_project_id"] = val
     if llm_cfg:
         cfg["llm"] = llm_cfg
     config.save_file_config(cfg)
     out = {
         "db": str(path),
         "config_path": str(config.config_path()),
-        "llm_provider": provider,
         "llm_configured": bool(llm_cfg.get("base_url") and llm_cfg.get("model")),
         "categories": config.DEFAULT_CATEGORIES,
     }
@@ -332,8 +322,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--llm-base-url", default=None)
     s.add_argument("--llm-model", default=None)
     s.add_argument("--llm-api-key", default=None)
-    s.add_argument("--llm-provider", choices=["openai", "capy"], default=None)
-    s.add_argument("--capy-project-id", default=None)
     s.add_argument("--no-input", action="store_true")
     s.set_defaults(func=cmd_init)
 
