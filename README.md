@@ -180,7 +180,7 @@ Notes:
 
 - **10-question oracle subset** (seed 20261225, free Pollinations Granite 8B): **6/10 correct (60%)**, 8/10 completed (75% among completed), 2 LLM JSON parse errors from the small model; evidence correct on 7/8 completed; abstention 2/4, non-abstention 4/6.
 - **z.ai GLM-4.7-Flash streaming smoke**: 1/1 correct; the 10-question attempt was blocked by z.ai HTTP 429 code `1113 Insufficient balance or no resource package` (no money spent).
-- **20-question oracle subset** (same seed/model): see the latest run report in the thread/work directory; it is still a subset, not the full 500-question benchmark.
+- **20-question oracle subset** (same seed/model): **12/20 correct (60%)**, 18/20 completed (66.7% among completed), 2 LLM JSON parse errors from the 8B model; abstention 8/8 (100%), non-abstention 4/12 (33.3%). Still a subset, not the full 500-question benchmark.
 
 Run it yourself (env `AESTHEZY_LLM_*` selects the model; the judge/reader use the same configured LLM):
 
