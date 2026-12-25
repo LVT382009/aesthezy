@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from aesthezy.llm import LLMClient
+from aesthezy.llm import LLMClient, LLMError
 from aesthezy.retain import RetainError, ingest_file, retain
 
 
@@ -659,8 +659,9 @@ def test_llm_update_supersedes_outdated_summary(conn, fake_embedder, fake_llm):
     )
     r2 = _run(conn, [{"text": "I live in Saigon.", "ts": "2026-06-01"}], fake_llm, fake_embedder)
     new_sid = r2["summary_id"]
-    old_sum = conn.execute("SELECT status, superseded_by FROM summaries WHERE id=?", (old_sid,)).fetchone()
+    old_sum = conn.execute("SELECT status, superseded_by, valid_to FROM summaries WHERE id=?", (old_sid,)).fetchone()
     assert old_sum["status"] == "superseded" and old_sum["superseded_by"] == new_sid
+    assert old_sum["valid_to"] is not None
     assert conn.execute("SELECT status FROM summaries WHERE id=?", (new_sid,)).fetchone()["status"] == "active"
     assert conn.execute("SELECT count(*) FROM audit_log WHERE action='supersede' AND target_type='summary'").fetchone()[0] == 1
 
@@ -775,4 +776,58 @@ def test_llm_update_version_upgrade_allowed(conn, fake_embedder, fake_llm):
     assert r2["superseded_fact_ids"] == [old_id]
     assert conn.execute("SELECT status FROM facts WHERE id=?", (old_id,)).fetchone()["status"] == "superseded"
     assert conn.execute("SELECT status FROM facts WHERE id=?", (r2["fact_ids"][0],)).fetchone()["status"] == "active"
+
+
+def test_duplicate_message_in_payload_is_deduped(conn, fake_embedder, fake_llm):
+    res = _run(
+        conn,
+        [
+            {"text": "I prefer dark mode.", "session_id": "s1"},
+            {"text": "I prefer dark mode.", "session_id": "s1"},
+        ],
+        fake_llm,
+        fake_embedder,
+    )
+    assert res["skipped"] is False
+    assert conn.execute("SELECT count(*) FROM sources").fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM summaries").fetchone()[0] == 1
+
+
+def test_same_message_in_different_sessions_kept_separate(conn, fake_embedder, fake_llm):
+    res = _run(
+        conn,
+        [
+            {"text": "I prefer dark mode.", "session_id": "s1"},
+            {"text": "I prefer dark mode.", "session_id": "s2"},
+        ],
+        fake_llm,
+        fake_embedder,
+    )
+    assert res["skipped"] is False
+    assert conn.execute("SELECT count(*) FROM sources").fetchone()[0] == 2
+    assert conn.execute("SELECT count(DISTINCT session_id) FROM sources").fetchone()[0] == 2
+
+
+def test_ingest_continue_on_error(conn, fake_embedder, fake_llm, tmp_path):
+    p = tmp_path / "sessions.jsonl"
+    p.write_text(
+        json.dumps({"session_id": "s1", "messages": ["I prefer dark mode."]}) + "\n"
+        + json.dumps({"session_id": "s2", "messages": ["I prefer Python 3.12."]}) + "\n",
+        encoding="utf-8",
+    )
+    original = fake_llm.chat_json
+    calls = {"n": 0}
+
+    def flaky(system, user):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise LLMError("boom")
+        return original(system, user)
+
+    fake_llm.chat_json = flaky
+    res = ingest_file(conn, p, embedder=fake_embedder, llm=fake_llm, continue_on_error=True)
+    assert res["sessions"] == 1
+    assert len(res["errors"]) == 1
+    assert res["errors"][0]["session_id"] == "s2"
+    assert conn.execute("SELECT count(*) FROM summaries").fetchone()[0] == 1
 

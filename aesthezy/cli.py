@@ -85,7 +85,14 @@ def cmd_retain(args: argparse.Namespace) -> int:
     try:
         preflight = not getattr(args, "no_preflight", False)
         if args.file:
-            res = ingest_file(conn, args.file, bank_id=args.bank, offline=args.offline or None, preflight=preflight)
+            res = ingest_file(
+                conn,
+                args.file,
+                bank_id=args.bank,
+                offline=args.offline or None,
+                preflight=preflight,
+                continue_on_error=bool(getattr(args, "continue_on_error", False)),
+            )
         else:
             text = args.text
             if text is None:
@@ -125,6 +132,7 @@ def cmd_recall(args: argparse.Namespace) -> int:
             token_budget=args.token_budget,
             offline=args.offline or None,
             use_decision=False if args.no_decision else None,
+            abstain_gate=not getattr(args, "no_abstain", False),
         )
         _emit(res, args.human, res.get("text") or f"[abstain] {res.get('reason')}")
         return 0
@@ -336,12 +344,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--trust", default=None)
     s.add_argument("--ts", default=None)
     s.add_argument("--no-preflight", action="store_true", help="skip the LLM ping check before retain")
+    s.add_argument("--continue-on-error", action="store_true", help="keep ingesting sessions after a session fails")
     s.set_defaults(func=cmd_retain)
 
     s = sub.add_parser("ingest", help="batch ingest a JSONL file")
     s.add_argument("file")
     s.add_argument("--bank", default="default")
     s.add_argument("--no-preflight", action="store_true", help="skip the LLM ping check before ingest")
+    s.add_argument("--continue-on-error", action="store_true", help="keep ingesting sessions after a session fails")
     s.set_defaults(func=cmd_retain, text=None)
 
     s = sub.add_parser("recall", help="hybrid recall -> cited evidence packet")
@@ -353,6 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-core", action="store_true")
     s.add_argument("--no-rerank", action="store_true")
     s.add_argument("--no-decision", action="store_true", help="skip the decision model (threshold-only abstention)")
+    s.add_argument("--no-abstain", action="store_true", help="return top evidence even below abstention threshold")
     s.add_argument("--include-quarantined", action="store_true")
     s.add_argument("--token-budget", type=int, default=None)
     s.set_defaults(func=cmd_recall)

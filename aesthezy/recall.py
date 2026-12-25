@@ -195,6 +195,7 @@ def recall(
     reranker: Any = "auto",
     decision_client: Any = None,
     use_decision: bool | None = None,
+    abstain_gate: bool = True,
 ) -> dict[str, Any]:
     query = (query or "").strip()
     if not query:
@@ -392,6 +393,8 @@ def recall(
     decision_enabled = bool(decision_cfg.get("enabled")) if use_decision is None else bool(use_decision)
     if decision_client is not None:
         decision_enabled = True
+    if not abstain_gate:
+        decision_enabled = False
     decision_info: dict[str, Any] | None = None
     decision_used = False
     if decision_enabled and kept:
@@ -421,7 +424,9 @@ def recall(
     # Abstention gate (2 tiers; decision model overrides thresholds when used).
     abstain = False
     reason = None
-    if decision_used:
+    if not abstain_gate:
+        pass
+    elif decision_used:
         if not evidence:
             abstain = True
             reason = "decision model rejected all candidates"

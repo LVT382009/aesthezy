@@ -101,6 +101,7 @@ def _collect_targets(
             token_budget=100000,
             embedder=embedder or get_embedder(),
             reranker=None,
+            abstain_gate=False,
         )
         for it in res.get("items", []):
             if it["type"] == "fact":

@@ -21,7 +21,7 @@ DEFAULT_CATEGORIES = [
 ]
 
 DEFAULTS: dict[str, Any] = {
-    "schema_version": "1",
+    "schema_version": "2",
     "vector.backend": "sqlite-vec",
     "embedding.fast.model": "minishlab/blink-multilingual-64M-int8",
     "embedding.fast.dim": 256,

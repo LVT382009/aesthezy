@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS sources (
   meta TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_bank_hash ON sources(bank_id, content_hash);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_bank_hash ON sources(bank_id, content_hash, COALESCE(session_id,''), COALESCE(actor,''));
 CREATE INDEX IF NOT EXISTS idx_sources_bank_ts ON sources(bank_id, ts);
 CREATE INDEX IF NOT EXISTS idx_sources_session ON sources(bank_id, session_id);
 
@@ -139,7 +139,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS facts_ad AFTER DELETE ON facts BEGIN
   INSERT INTO fts_facts(fts_facts, rowid, text) VALUES ('delete', old.id, old.text);
 END;
-CREATE TRIGGER IF NOT EXISTS facts_au AFTER UPDATE ON facts BEGIN
+CREATE TRIGGER IF NOT EXISTS facts_au AFTER UPDATE OF text ON facts BEGIN
   INSERT INTO fts_facts(fts_facts, rowid, text) VALUES ('delete', old.id, old.text);
   INSERT INTO fts_facts(rowid, text) VALUES (new.id, new.text);
 END;
@@ -149,7 +149,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS summaries_ad AFTER DELETE ON summaries BEGIN
   INSERT INTO fts_summaries(fts_summaries, rowid, text) VALUES ('delete', old.id, old.text);
 END;
-CREATE TRIGGER IF NOT EXISTS summaries_au AFTER UPDATE ON summaries BEGIN
+CREATE TRIGGER IF NOT EXISTS summaries_au AFTER UPDATE OF text ON summaries BEGIN
   INSERT INTO fts_summaries(fts_summaries, rowid, text) VALUES ('delete', old.id, old.text);
   INSERT INTO fts_summaries(rowid, text) VALUES (new.id, new.text);
 END;

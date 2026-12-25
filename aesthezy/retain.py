@@ -334,8 +334,8 @@ def _supersede_summaries_for_fact(
         if not match:
             continue
         conn.execute(
-            "UPDATE summaries SET status='superseded', superseded_by=?, updated_at=? WHERE id=?",
-            (new_summary_id, now, int(s["id"])),
+            "UPDATE summaries SET status='superseded', superseded_by=?, valid_to=?, updated_at=? WHERE id=?",
+            (new_summary_id, now, now, int(s["id"])),
         )
         db.audit(
             conn,
@@ -444,14 +444,24 @@ def retain(
         h = sha256_text(red)
         prepared.append({**m, "redacted": red, "spans": spans, "content_hash": h})
 
-    existing_hashes = set()
+    existing_keys: set[tuple[str, str, str]] = set()
     for m in prepared:
+        key = (m["content_hash"], m["session_id"] or "", m["actor"])
         row = conn.execute(
-            "SELECT id FROM sources WHERE bank_id=? AND content_hash=?", (bank_id, m["content_hash"])
+            "SELECT id FROM sources WHERE bank_id=? AND content_hash=? "
+            "AND COALESCE(session_id,'')=? AND COALESCE(actor,'')=?",
+            (bank_id, key[0], key[1], key[2]),
         ).fetchone()
         if row is not None:
-            existing_hashes.add(m["content_hash"])
-    new_messages = [{**m, "text": m["redacted"]} for m in prepared if m["content_hash"] not in existing_hashes]
+            existing_keys.add(key)
+    seen_keys = set(existing_keys)
+    new_messages: list[dict[str, Any]] = []
+    for m in prepared:
+        key = (m["content_hash"], m["session_id"] or "", m["actor"])
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        new_messages.append({**m, "text": m["redacted"]})
     if not new_messages:
         return {
             "skipped": True,
@@ -1005,6 +1015,7 @@ def ingest_file(
     llm: LLMClient | None = None,
     offline: bool | None = None,
     preflight: bool = True,
+    continue_on_error: bool = False,
 ) -> dict[str, Any]:
     """Batch ingest JSONL: each line is a message or {session_id, messages:[...]}."""
     p = Path(path)
@@ -1048,16 +1059,35 @@ def ingest_file(
         _preflight_llm(llm, conn)
 
     results: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     total_facts = 0
     total_summaries = 0
     for sid in order:
-        res = retain(conn, sessions[sid], bank_id=bank_id, embedder=embedder, llm=llm, offline=offline, preflight=False)
+        try:
+            res = retain(conn, sessions[sid], bank_id=bank_id, embedder=embedder, llm=llm, offline=offline, preflight=False)
+        except Exception as exc:  # noqa: BLE001
+            if not continue_on_error:
+                raise
+            errors.append({"session_id": sid, "error": str(exc)})
+            continue
         results.append({"session_id": sid, **res})
         total_facts += len(res.get("fact_ids", []))
         total_summaries += len(res.get("summary_ids", []))
     if loose:
-        res = retain(conn, loose, bank_id=bank_id, embedder=embedder, llm=llm, offline=offline, preflight=False)
-        results.append({"session_id": None, **res})
-        total_facts += len(res.get("fact_ids", []))
-        total_summaries += len(res.get("summary_ids", []))
-    return {"sessions": len(results), "summaries": total_summaries, "facts": total_facts, "results": results}
+        try:
+            res = retain(conn, loose, bank_id=bank_id, embedder=embedder, llm=llm, offline=offline, preflight=False)
+        except Exception as exc:  # noqa: BLE001
+            if not continue_on_error:
+                raise
+            errors.append({"session_id": None, "error": str(exc)})
+        else:
+            results.append({"session_id": None, **res})
+            total_facts += len(res.get("fact_ids", []))
+            total_summaries += len(res.get("summary_ids", []))
+    return {
+        "sessions": len(results),
+        "summaries": total_summaries,
+        "facts": total_facts,
+        "results": results,
+        "errors": errors,
+    }

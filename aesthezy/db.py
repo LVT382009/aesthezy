@@ -13,6 +13,7 @@ from typing import Any
 from . import config
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+SCHEMA_VERSION = 2
 
 
 def now_ts() -> int:
@@ -66,6 +67,48 @@ def fmt_ts(ts: int | None) -> str:
     return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    if not _table_exists(conn, "settings"):
+        return
+    version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    if version >= SCHEMA_VERSION:
+        return
+    if version < 1:
+        version = 1
+    if version < 2:
+        conn.execute("DROP INDEX IF EXISTS idx_sources_bank_hash")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_bank_hash "
+            "ON sources(bank_id, content_hash, COALESCE(session_id,''), COALESCE(actor,''))"
+        )
+        conn.execute("DROP TRIGGER IF EXISTS facts_au")
+        conn.execute(
+            "CREATE TRIGGER facts_au AFTER UPDATE OF text ON facts BEGIN "
+            "INSERT INTO fts_facts(fts_facts, rowid, text) VALUES ('delete', old.id, old.text); "
+            "INSERT INTO fts_facts(rowid, text) VALUES (new.id, new.text); END"
+        )
+        conn.execute("DROP TRIGGER IF EXISTS summaries_au")
+        conn.execute(
+            "CREATE TRIGGER summaries_au AFTER UPDATE OF text ON summaries BEGIN "
+            "INSERT INTO fts_summaries(fts_summaries, rowid, text) VALUES ('delete', old.id, old.text); "
+            "INSERT INTO fts_summaries(rowid, text) VALUES (new.id, new.text); END"
+        )
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES ('schema_version', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (json.dumps(str(SCHEMA_VERSION)),),
+        )
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.commit()
+
+
 def connect(path: str | Path, load_vec: bool = True) -> sqlite3.Connection:
     p = Path(path)
     if str(p) != ":memory:":
@@ -88,6 +131,7 @@ def connect(path: str | Path, load_vec: bool = True) -> sqlite3.Connection:
             raise RuntimeError(
                 "sqlite-vec could not be loaded. Install it with: pip install sqlite-vec==0.1.9"
             ) from exc
+    migrate(conn)
     return conn
 
 
@@ -105,6 +149,7 @@ def init_db(path: str | Path) -> sqlite3.Connection:
             "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
             (key, json.dumps(value, ensure_ascii=False)),
         )
+    migrate(conn)
     conn.commit()
     return conn
 

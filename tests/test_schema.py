@@ -63,3 +63,50 @@ def test_fts_triggers(conn):
 
 def test_sqlite_vec_loaded(conn):
     assert conn.execute("SELECT vec_version()").fetchone()[0].startswith("v0.1")
+
+
+def test_schema_v2_migration_updates_index_and_triggers(tmp_path):
+    p = tmp_path / "old.db"
+    c = db.init_db(p)
+    c.execute("DROP INDEX idx_sources_bank_hash")
+    c.execute("CREATE UNIQUE INDEX idx_sources_bank_hash ON sources(bank_id, content_hash)")
+    c.execute("DROP TRIGGER facts_au")
+    c.execute(
+        "CREATE TRIGGER facts_au AFTER UPDATE ON facts BEGIN "
+        "INSERT INTO fts_facts(fts_facts, rowid, text) VALUES ('delete', old.id, old.text); "
+        "INSERT INTO fts_facts(rowid, text) VALUES (new.id, new.text); END"
+    )
+    c.execute("DROP TRIGGER summaries_au")
+    c.execute(
+        "CREATE TRIGGER summaries_au AFTER UPDATE ON summaries BEGIN "
+        "INSERT INTO fts_summaries(fts_summaries, rowid, text) VALUES ('delete', old.id, old.text); "
+        "INSERT INTO fts_summaries(rowid, text) VALUES (new.id, new.text); END"
+    )
+    c.execute("UPDATE settings SET value='\"1\"' WHERE key='schema_version'")
+    c.execute("PRAGMA user_version = 0")
+    c.commit()
+    c.close()
+
+    c2 = db.connect(p)
+    assert c2.execute("PRAGMA user_version").fetchone()[0] == 2
+    idx_sql = c2.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_sources_bank_hash'"
+    ).fetchone()[0]
+    assert "COALESCE(session_id" in idx_sql
+    facts_trg = c2.execute(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='facts_au'"
+    ).fetchone()[0]
+    summaries_trg = c2.execute(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='summaries_au'"
+    ).fetchone()[0]
+    assert "UPDATE OF text" in facts_trg
+    assert "UPDATE OF text" in summaries_trg
+    c2.execute(
+        "INSERT INTO sources(bank_id, ts, kind, content_hash, created_at) VALUES ('default',1,'message','h',1)"
+    )
+    c2.execute(
+        "INSERT INTO sources(bank_id, ts, kind, session_id, content_hash, created_at) "
+        "VALUES ('default',1,'message','s1','h',1)"
+    )
+    assert c2.execute("SELECT count(*) FROM sources").fetchone()[0] == 2
+    c2.close()
