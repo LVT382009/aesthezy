@@ -203,6 +203,8 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
             await pilot.pause()
             screen.query_one("#set_model", Input).value = "mock-model-2"
             screen.query_one("#set_max_output_tokens", Input).value = "20000"
+            screen.query_one("#set_review_updates", Switch).value = True
+            screen.query_one("#set_update_min_confidence", Input).value = "0.8"
             screen.query_one("#set_decision_enabled", Switch).value = True
             screen.query_one("#set_decision_api_key", Input).value = "sk-decision-test"
             await pilot.click("#set_save")
@@ -211,6 +213,12 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
             assert screen.conn.execute(
                 "SELECT value FROM settings WHERE key='llm.max_output_tokens'"
             ).fetchone()[0] == "20000"
+            assert screen.conn.execute(
+                "SELECT value FROM settings WHERE key='retain.review_updates'"
+            ).fetchone()[0] == "true"
+            assert screen.conn.execute(
+                "SELECT value FROM settings WHERE key='retain.update_min_confidence'"
+            ).fetchone()[0] == "0.8"
             saved = json.loads((tmp_path / "home" / "config.json").read_text(encoding="utf-8"))
             assert saved["llm"]["model"] == "mock-model-2"
             assert saved["decision"]["model"] == "respan/span-01-lite"
