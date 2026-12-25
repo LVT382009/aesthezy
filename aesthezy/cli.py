@@ -376,6 +376,8 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
             audit_days=args.audit_days,
             cache_days=args.cache_days,
             tombstone_days=args.tombstone_days,
+            revision_days=args.revision_days,
+            pending_days=args.pending_days,
             vacuum=bool(args.vacuum),
         )
         _emit(res, args.human, json.dumps(res, ensure_ascii=False, indent=2))
@@ -521,6 +523,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--audit-days", type=int, default=90)
     s.add_argument("--cache-days", type=int, default=30)
     s.add_argument("--tombstone-days", type=int, default=90)
+    s.add_argument("--revision-days", type=int, default=90)
+    s.add_argument("--pending-days", type=int, default=90)
     s.add_argument("--vacuum", action="store_true")
     s.set_defaults(func=cmd_cleanup)
 

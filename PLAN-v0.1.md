@@ -938,7 +938,7 @@ README.md
 - `aesthezy/retain.py`: khi `retain.review_updates=true` hoặc confidence < `retain.update_min_confidence`, op `update`/`merge` của nguồn trusted không áp dụng ngay; tạo fact + summary mới ở trạng thái `quarantined`, thêm edge `supersedes` tới fact cũ, ghi `pending_reviews` (reason `review_updates`/`low_confidence`), giữ fact + summary cũ active; summary mới được promote lại nếu không có pending nào thực sự được tạo.
 - `aesthezy/trust.py`: `review_approve` promote fact/summary mới theo trust mong muốn, supersede fact cũ + summary cũ khớp, đánh dấu pending `approved`; `review_reject` retract cả cặp mới, giữ fact cũ active, đánh dấu `rejected`; `review_list` trả thêm `pending_review` reason; approve fact không có pending nhưng có edge `supersedes` (ví dụ untrusted update bị quarantine) cũng áp dụng supersede.
 - `aesthezy/tui.py`: detail hiển thị **Pending review** + old fact id.
-- Tests: `tests/test_review_updates.py` (approve/reject update, low-confidence route, merge review, approve summary promotes linked fact); schema migration test cập nhật v4; doctor báo user_version/timezone/pending_reviews. Tổng **170 test pass**.
+- Tests: `tests/test_review_updates.py` (approve/reject update, low-confidence route, merge review, approve summary promotes linked fact); schema migration test cập nhật v4; doctor báo user_version/timezone/pending_reviews; `cleanup` prune thêm `fact_revisions` (`--revision-days`) và pending review đã resolve (`--pending-days`). Tổng **171 test pass**.
 
 **Còn lại:** privacy/encryption, scale/CI, benchmark subset lớn hơn với reader/judge mạnh hơn.
 
