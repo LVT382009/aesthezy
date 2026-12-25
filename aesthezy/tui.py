@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.markup import escape
+from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -234,7 +235,7 @@ class SetupScreen(Screen):
         )
 
     def _status(self, text: str, color: str = "#9aa7b4") -> None:
-        self.query_one("#setup_status", Static).update(f"[{color}]{escape(text)}[/]")
+        self.query_one("#setup_status", Static).update(Text(text, style=color))
 
     @on(Button.Pressed, "#setup_test")
     async def _test(self) -> None:
@@ -462,7 +463,7 @@ class MainScreen(Screen):
                 pass
 
     def _set_status(self, widget_id: str, text: str, color: str = "#9aa7b4") -> None:
-        self.query_one(widget_id, Static).update(f"[{color}]{escape(text)}[/]")
+        self.query_one(widget_id, Static).update(Text(text, style=color))
 
     def _set_detail(self, text: str) -> None:
         self.query_one("#mem_detail", Markdown).update(text)

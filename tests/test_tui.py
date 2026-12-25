@@ -155,6 +155,32 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
     asyncio.run(run())
 
 
+def test_tui_status_handles_markup_like_error_text(tmp_path, monkeypatch, mock_server):
+    _env(monkeypatch, mock_server, tmp_path)
+    db_path = tmp_path / "tui.db"
+    conn = db.init_db(db_path)
+    conn.close()
+    app = AesthezyApp(db_path, force_setup=False)
+    error_text = (
+        'Lỗi kết nối: LLM HTTP 403: {"errors":[{"message":"AiError: Model ... '
+        '/:account/workers/plans\n(8e7d4591-91cb-40bf-9f7a-6ab92ea06469)","code":5035}],'
+        '"success":false}[/]'
+    )
+
+    async def run() -> None:
+        async with app.run_test(size=(140, 45)) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            screen._set_status("#set_status", error_text, "#f85149")
+            rendered = str(screen.query_one("#set_status", Static).render())
+            assert "AiError" in rendered
+            assert "/:account/workers/plans" in rendered
+            if screen.memory is not None:
+                screen.memory.close()
+
+    asyncio.run(run())
+
+
 def test_cli_no_args_launches_tui(tmp_path, monkeypatch):
     called = {}
 
