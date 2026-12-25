@@ -36,7 +36,7 @@ aesthezy tui --offline   # recall existing memories without an LLM
 
 ![Aesthezy TUI home](docs/tui-home.png)
 
-The TUI has six tabs — **Tổng quan** (overview), **Ghi nhớ** (retain or ingest JSONL file), **Nhớ lại** (recall), **Ký ức** (browse / filter pending review / pin / review / forget selected or by query), **Lịch sử** (audit log + undo last retain), and **Cài đặt** (LLM settings, streaming toggle, max output tokens, timezone, review updates/min confidence, reindex, doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
+The TUI has six tabs — **Tổng quan** (overview), **Ghi nhớ** (retain or ingest JSONL file), **Nhớ lại** (recall), **Ký ức** (browse / filter pending review / pin / review / forget selected or by query), **Lịch sử** (audit log + undo last retain), and **Cài đặt** (LLM settings, streaming toggle, max output tokens, reindex, doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
 
 ![Aesthezy TUI setup](docs/tui-setup.png)
 
@@ -86,7 +86,7 @@ Or edit `~/.aesthezy/config.json`:
 
 `llm.stream` enables SSE streaming for LLM calls (default `true`; toggle in TUI **Cài đặt → Streaming (SSE)** or `AESTHEZY_LLM_STREAM=0`). The fixed decision model stays non-streaming. `llm.thinking` (`auto` / `enabled` / `disabled`) sends the `thinking` request field only for z.ai/GLM endpoints when explicitly enabled or disabled; use `disabled` for GLM reasoning models when doing structured JSON extraction.
 
-`timezone` (DB setting, default `UTC`; env `AESTHEZY_TIMEZONE` overrides) controls how naive timestamps are interpreted for retain, `recall --as-of`, and `forget --before/--after`. Set an IANA zone such as `Asia/Ho_Chi_Minh` in TUI **Cài đặt → Timezone** or with `aesthezy config set timezone Asia/Ho_Chi_Minh`. Windows installs pull `tzdata` automatically.
+`timezone` (DB setting, default `UTC`; env `AESTHEZY_TIMEZONE` overrides) controls how naive timestamps are interpreted for retain, `recall --as-of`, and `forget --before/--after`. Set an IANA zone such as `Asia/Ho_Chi_Minh` with `aesthezy config set timezone Asia/Ho_Chi_Minh`. Windows installs pull `tzdata` automatically.
 
 `retain.review_updates=true` routes trusted LLM `update`/`merge` ops through the review queue instead of applying them immediately (the new fact + summary are quarantined with a `pending_reviews` row; the old memory stays active). `retain.update_min_confidence` (default `0.0` = off) sends trusted updates/merges below that confidence to the same queue. Approve with `aesthezy review approve fact:<id>` (or `summary:<id>`) to promote and supersede the old memory; reject to retract the new rows.
 
@@ -209,7 +209,7 @@ index.rebuild(m.conn)
 - **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 16384; override with `AESTHEZY_LLM_MAX_OUTPUT_TOKENS`). On `finish_reason=length` the client retries up to twice with doubled `max_tokens` (capped at 65536), then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
 - **Decision model**: R19 uses the fixed Pollinations `respan/span-01-lite` judge; only its API key is needed (TUI **Cài đặt → Decision model**). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
-- **Timestamps are off by 7 hours**: set `timezone` to `Asia/Ho_Chi_Minh` (`aesthezy config set timezone Asia/Ho_Chi_Minh` or TUI **Cài đặt → Timezone**); naive timestamps in retain, `recall --as-of`, and `forget --before/--after` use that zone. `AESTHEZY_TIMEZONE` overrides it.
+- **Timestamps are off by 7 hours**: set `timezone` to `Asia/Ho_Chi_Minh` (`aesthezy config set timezone Asia/Ho_Chi_Minh`); naive timestamps in retain, `recall --as-of`, and `forget --before/--after` use that zone. `AESTHEZY_TIMEZONE` overrides it.
 - **An update/merge replaced a trusted memory unexpectedly**: enable `retain.review_updates=true` (or set `retain.update_min_confidence`) so trusted updates/merges wait in `aesthezy review list`; approve to apply, reject to keep the old memory. If it already applied, run `aesthezy undo`.
 - **A retain/update/merge went wrong**: run `aesthezy undo` (or TUI **Lịch sử → Hoàn tác lần ghi cuối**) to reverse the most recent retain call. Undo restores superseded facts/summaries and rewritten merge text; it does not undo `forget` (which is intentionally irreversible).
 - **Free LLM gateway returns HTTP 429**: some free pools are temporarily rate-limited upstream (`fleet_capacity_exhausted`); the client retries 429/5xx with backoff (2s → 5s → 10s → 20s → 40s), then fails without writing. Streaming keeps connections open longer and can make provider rate limits more likely; toggle **Streaming (SSE)** off or set `llm.stream=false` if needed. A failed LLM call writes nothing.

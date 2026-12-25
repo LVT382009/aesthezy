@@ -480,10 +480,8 @@ class MainScreen(Screen):
                             yield Label("Preflight ping", classes="switch_label")
                             yield Switch(value=True, id="set_stream")
                             yield Label("Streaming (SSE)", classes="switch_label")
-                            yield Label("Max tokens", classes="field_label")
+                            yield Label("Max output tokens", classes="field_label")
                             yield Input(id="set_max_output_tokens", value="16384")
-                            yield Label("Timezone", classes="field_label")
-                            yield Input(id="set_timezone", value="UTC")
                         yield Static("Decision model — Respan Span-01 Lite (Pollinations)", classes="section_heading")
                         yield Static(
                             "Model cố định: respan/span-01-lite · Base URL: https://gen.pollinations.ai/v1 · chỉ cần API key.",
@@ -492,10 +490,6 @@ class MainScreen(Screen):
                         with Horizontal(classes="form_row"):
                             yield Switch(value=True, id="set_decision_enabled")
                             yield Label("Bật decision model (yes/no judge ở recall)", classes="switch_label")
-                            yield Switch(value=False, id="set_review_updates")
-                            yield Label("Review updates", classes="switch_label")
-                            yield Label("Min conf", classes="field_label")
-                            yield Input(id="set_update_min_confidence", value="0.0")
                         yield Label("Pollinations API key (để trống để giữ key hiện tại)", classes="field_label")
                         yield Input(password=True, id="set_decision_api_key", placeholder="sk-...")
                         yield Static("", id="set_decision_info", classes="hint")
@@ -684,16 +678,9 @@ class MainScreen(Screen):
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
         self.query_one("#set_stream", Switch).value = bool(cfg.get("stream", True))
         self.query_one("#set_max_output_tokens", Input).value = str(cfg.get("max_output_tokens", 16384))
-        self.query_one("#set_timezone", Input).value = config.resolve_timezone_name(self.conn)
         dec = _load_decision_config()
         dec_enabled = str(dec.get("enabled", "auto")).strip().lower() not in {"0", "false", "no", "off", "disabled"}
         self.query_one("#set_decision_enabled", Switch).value = dec_enabled
-        self.query_one("#set_review_updates", Switch).value = bool(
-            config.get_setting(self.conn, "retain.review_updates", False)
-        )
-        self.query_one("#set_update_min_confidence", Input).value = str(
-            config.get_setting(self.conn, "retain.update_min_confidence", 0.0)
-        )
         self.query_one("#set_decision_api_key", Input).value = ""
         self.query_one("#set_decision_info", Static).update(
             f"[#9aa7b4]Model:[/] [#e6edf3]{escape(config.DECISION_MODEL)}[/]  "
@@ -1049,28 +1036,12 @@ class MainScreen(Screen):
             self._set_status("#set_status", "Max output tokens phải là số nguyên dương.", "#f0c674")
             return
         try:
-            timezone_name = config.validate_timezone(self.query_one("#set_timezone", Input).value.strip())
-        except ValueError as exc:
-            self._set_status("#set_status", f"Timezone không hợp lệ: {exc}", "#f0c674")
-            return
-        try:
-            update_min_confidence = float(self.query_one("#set_update_min_confidence", Input).value.strip())
-        except ValueError:
-            self._set_status("#set_status", "Min confidence phải là số từ 0 đến 1.", "#f0c674")
-            return
-        if not 0.0 <= update_min_confidence <= 1.0:
-            self._set_status("#set_status", "Min confidence phải là số từ 0 đến 1.", "#f0c674")
-            return
-        try:
             _save_llm_config(base, model, key)
             _save_decision_config(decision_enabled, decision_key)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
                 config.set_setting(self.conn, "llm.stream", bool(self.query_one("#set_stream", Switch).value))
                 config.set_setting(self.conn, "llm.max_output_tokens", max_output_tokens)
-                config.set_setting(self.conn, "timezone", timezone_name)
-                config.set_setting(self.conn, "retain.review_updates", bool(self.query_one("#set_review_updates", Switch).value))
-                config.set_setting(self.conn, "retain.update_min_confidence", update_min_confidence)
             self._load_settings()
             self._refresh_all()
             self._set_status("#set_status", "Đã lưu cài đặt.", "#3fb950")

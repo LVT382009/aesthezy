@@ -927,7 +927,7 @@ README.md
 - `aesthezy/retain.py` + `extract.py` + `summarize.py`: truyền timezone vào parse message ts và `valid_from` do LLM trả; snapshot bank trước/sau retain và ghi journal `retain_ops` (diff created/changed facts/summaries, sources, entities, links); merge rewrite lưu text cũ vào `fact_revisions`.
 - `aesthezy/undo.py`: `undo_last()` xoá fact/summary tạo mới, khôi phục fact/summary bị supersede (status/valid_to/invalidated_at/superseded_by/pinned), khôi phục text + embedding khi merge rewrite, xoá source/entity không còn tham chiếu, recompute entity summary; audit `undo`; `forget` cascade `fact_revisions`.
 - `aesthezy/cli.py`: `aesthezy undo [--bank]`; `aesthezy config set timezone ...` validate IANA; `aesthezy recall --as-of` / `forget --before/--after` dùng timezone cấu hình.
-- `aesthezy/tui.py`: field **Timezone** trong Cài đặt (validate khi lưu); nút **Hoàn tác lần ghi cuối** trong tab Lịch sử + ConfirmScreen nhãn “Hoàn tác”; `Memory.undo()`.
+- `aesthezy/tui.py`: nút **Hoàn tác lần ghi cuối** trong tab Lịch sử + ConfirmScreen nhãn “Hoàn tác”; `Memory.undo()`. (Timezone cấu hình qua CLI/config; field TUI đã bỏ vì layout bị chật.)
 - Tests: **164 test pass** (timezone parse/config/retain/CLI; undo add/update/merge/skip-upgrade/forget purge/Memory.undo/CLI/TUI; schema v3 migration).
 
 **Còn lại:** update/merge review queue (confidence threshold), privacy/encryption, scale/CI, benchmark subset lớn hơn với reader/judge mạnh hơn.
