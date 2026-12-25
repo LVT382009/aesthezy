@@ -431,6 +431,7 @@ class MainScreen(Screen):
                                     ("Fact", "fact"),
                                     ("Summary", "summary"),
                                     ("Quarantined", "quarantined"),
+                                    ("Chờ duyệt", "pending"),
                                 ],
                                 value="all",
                                 id="mem_filter",
@@ -546,12 +547,14 @@ class MainScreen(Screen):
         conn = self.conn
         facts = conn.execute("SELECT count(*) FROM facts WHERE status='active'").fetchone()[0]
         summaries = conn.execute("SELECT count(*) FROM summaries WHERE status='active'").fetchone()[0]
+        pending = conn.execute("SELECT count(*) FROM pending_reviews WHERE status='pending'").fetchone()[0]
         cfg = config.resolve_llm_config(conn, offline=self.offline)
         model = cfg.get("model") or "chưa cấu hình"
         self.query_one("#top_status", Static).update(
             f"[#9aa7b4]DB:[/] [#e6edf3]{escape(self.db_path.name)}[/]  "
             f"[#9aa7b4]·[/] [#e6edf3]{facts}[/] facts  "
             f"[#9aa7b4]·[/] [#e6edf3]{summaries}[/] summaries  "
+            f"[#9aa7b4]·[/] [#f0c674]{pending}[/] chờ duyệt  "
             f"[#9aa7b4]· LLM:[/] [#58a6ff]{escape(str(model))}[/]"
         )
 
@@ -588,6 +591,19 @@ class MainScreen(Screen):
         filt = self.query_one("#mem_filter", Select).value
         rows: list[tuple[str, int, str, str, str, str]] = []
         like = f"%{search}%"
+        if filt == "pending":
+            q = (
+                "SELECT f.id, f.text, f.category, f.trust, f.status FROM pending_reviews p "
+                "JOIN facts f ON f.id = p.fact_id WHERE p.status='pending' AND f.text LIKE ? ORDER BY p.id DESC LIMIT 200"
+            )
+            for r in self.conn.execute(q, (like,)):
+                rows.append(("fact", int(r["id"]), str(r["text"]), str(r["category"]), str(r["trust"]), str(r["status"])))
+            q = (
+                "SELECT s.id, s.text, s.category, s.trust, s.status FROM pending_reviews p "
+                "JOIN summaries s ON s.id = p.summary_id WHERE p.status='pending' AND s.text LIKE ? ORDER BY p.id DESC LIMIT 200"
+            )
+            for r in self.conn.execute(q, (like,)):
+                rows.append(("summary", int(r["id"]), str(r["text"]), str(r["category"]), str(r["trust"]), str(r["status"])))
         if filt in ("all", "fact", "quarantined"):
             if filt == "quarantined":
                 q = (

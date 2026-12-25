@@ -36,7 +36,7 @@ aesthezy tui --offline   # recall existing memories without an LLM
 
 ![Aesthezy TUI home](docs/tui-home.png)
 
-The TUI has six tabs — **Tổng quan** (overview), **Ghi nhớ** (retain or ingest JSONL file), **Nhớ lại** (recall), **Ký ức** (browse / pin / review / forget selected or by query), **Lịch sử** (audit log + undo last retain), and **Cài đặt** (LLM settings, streaming toggle, max output tokens, timezone, reindex, doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
+The TUI has six tabs — **Tổng quan** (overview), **Ghi nhớ** (retain or ingest JSONL file), **Nhớ lại** (recall), **Ký ức** (browse / filter pending review / pin / review / forget selected or by query), **Lịch sử** (audit log + undo last retain), and **Cài đặt** (LLM settings, streaming toggle, max output tokens, timezone, reindex, doctor). Every action is a button or a form; no command memorization required. Setup saves the LLM config to `~/.aesthezy/config.json` and creates the SQLite file if missing.
 
 ![Aesthezy TUI setup](docs/tui-setup.png)
 
