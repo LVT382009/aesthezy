@@ -27,6 +27,16 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
             conn = db.connect(p)
             out["sqlite_vec"] = conn.execute("SELECT vec_version()").fetchone()[0]
             out["schema_version"] = config.get_setting(conn, "schema_version", None)
+            out["user_version"] = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if out["user_version"] != db.SCHEMA_VERSION:
+                out["warnings"].append(
+                    f"schema user_version {out['user_version']} != expected {db.SCHEMA_VERSION} — reconnect to migrate"
+                )
+            out["timezone"] = config.resolve_timezone_name(conn)
+            try:
+                config.validate_timezone(out["timezone"])
+            except ValueError:
+                out["warnings"].append(f"invalid timezone setting: {out['timezone']} (falling back to UTC)")
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             out["tables"] = len(tables)
             out["raw_tables_present"] = sorted(t for t in ("events", "chunks") if t in tables)
@@ -38,6 +48,14 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
                 "facts": conn.execute("SELECT count(*) FROM facts").fetchone()[0],
                 "entities": conn.execute("SELECT count(*) FROM entities").fetchone()[0],
             }
+            if "pending_reviews" in tables:
+                out["counts"]["pending_reviews"] = conn.execute(
+                    "SELECT count(*) FROM pending_reviews WHERE status='pending'"
+                ).fetchone()[0]
+                if out["counts"]["pending_reviews"]:
+                    out["warnings"].append(
+                        f"{out['counts']['pending_reviews']} pending review item(s) — run: aesthezy review list"
+                    )
         except Exception as exc:
             out["errors"].append(f"db error: {exc}")
     else:
@@ -62,6 +80,10 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
             "stream": llm_cfg.get("stream", True),
             "thinking": llm_cfg.get("thinking", "auto"),
             "max_calls_per_day": llm_cfg["max_calls_per_day"],
+        }
+        out["retain"] = {
+            "review_updates": bool(config.get_setting(conn, "retain.review_updates", False)),
+            "update_min_confidence": float(config.get_setting(conn, "retain.update_min_confidence", 0.0)),
         }
         if bool(config.get_setting(conn, "deep_tier.enabled", False)):
             out["warnings"].append("deep_tier.enabled is reserved and not wired into recall; using blink only")

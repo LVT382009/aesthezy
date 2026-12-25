@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from aesthezy import config, trust
+from aesthezy import config, db, doctor, trust
 from aesthezy.recall import recall
 from aesthezy.retain import retain
 
@@ -120,6 +120,28 @@ def test_review_merge_keeps_old_text_until_approved(conn, fake_embedder, fake_ll
         trust.review_approve(conn, "fact", new_fid)
     assert conn.execute("SELECT status FROM facts WHERE id=?", (old_fid,)).fetchone()[0] == "superseded"
     assert "Aesthezy" in conn.execute("SELECT text FROM facts WHERE id=?", (new_fid,)).fetchone()[0]
+
+
+def test_doctor_reports_pending_reviews_and_timezone(tmp_path, monkeypatch, fake_embedder, fake_llm):
+    monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("aesthezy.config.load_file_config", lambda: {})
+    dbp = tmp_path / "doc.db"
+    conn = db.init_db(dbp)
+    config.set_setting(conn, "retain.review_updates", True)
+    conn.commit()
+    old_fid, _ = _seed_hanoi(conn, fake_embedder, fake_llm)
+    fake_llm.override = _override(
+        "User lives in Saigon.",
+        [_fact("User lives in Saigon.", op="update", target_id=f"fact:{old_fid}", obj="Saigon")],
+    )
+    retain(conn, [{"text": "I moved to Saigon."}], embedder=fake_embedder, llm=fake_llm)
+    conn.close()
+    res = doctor.run_doctor(dbp, ping=False, offline=True)
+    assert res["user_version"] == db.SCHEMA_VERSION
+    assert res["timezone"] == "UTC"
+    assert res["counts"]["pending_reviews"] == 1
+    assert res["retain"]["review_updates"] is True
+    assert any("pending review" in w for w in res["warnings"])
 
 
 def test_review_approve_summary_promotes_linked_fact(conn, fake_embedder, fake_llm):
