@@ -133,6 +133,9 @@ def test_cli_config_and_reindex(tmp_path, monkeypatch, capsys):
     assert cli.main(["--db", str(dbp), "reindex"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert "facts" in out and "summaries" in out
+    assert cli.main(["--db", str(dbp), "cleanup"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "audit_deleted" in out and "cache_deleted" in out
 
 
 def test_doctor_warns_reserved_deep_tier(tmp_path, monkeypatch):

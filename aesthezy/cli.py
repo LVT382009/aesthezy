@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import __version__, config, db, doctor, forget as forget_mod, index, models, recall as recall_mod, trust
+from . import __version__, config, db, doctor, forget as forget_mod, index, maintenance, models, recall as recall_mod, trust
 from .llm import LLMClient, LLMError
 from .retain import RetainError, ingest_file, retain
 
@@ -366,6 +366,24 @@ def cmd_reindex(args: argparse.Namespace) -> int:
         conn.close()
 
 
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    conn, _ = _open(args)
+    try:
+        res = maintenance.cleanup(
+            conn,
+            audit_days=args.audit_days,
+            cache_days=args.cache_days,
+            tombstone_days=args.tombstone_days,
+            vacuum=bool(args.vacuum),
+        )
+        _emit(res, args.human, json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        return _fail(str(exc))
+    finally:
+        conn.close()
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     path = db.db_path_from_arg(args.db)
     res = doctor.run_doctor(path, ping=args.ping, offline=args.offline or None)
@@ -484,6 +502,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("reindex", help="rebuild the vector index from embeddings")
     s.add_argument("--model", default=None, help="embedding model id (default: all)")
     s.set_defaults(func=cmd_reindex)
+
+    s = sub.add_parser("cleanup", help="prune old audit/cache/tombstones")
+    s.add_argument("--audit-days", type=int, default=90)
+    s.add_argument("--cache-days", type=int, default=30)
+    s.add_argument("--tombstone-days", type=int, default=90)
+    s.add_argument("--vacuum", action="store_true")
+    s.set_defaults(func=cmd_cleanup)
 
     s = sub.add_parser("doctor", help="environment / model / LLM checks")
     s.add_argument("--ping", action="store_true")

@@ -808,6 +808,26 @@ def test_same_message_in_different_sessions_kept_separate(conn, fake_embedder, f
     assert conn.execute("SELECT count(DISTINCT session_id) FROM sources").fetchone()[0] == 2
 
 
+def test_merge_rewrite_blocked_when_identifier_lost(conn, fake_embedder, fake_llm):
+    fake_llm.override = _override(
+        "User hit ERR_42 in retain.py.",
+        [_fact("User hit ERR_42 in retain.py.", predicate="hit", obj="ERR_42", network="world", op="add")],
+        category="coding",
+    )
+    r1 = _run(conn, "I hit ERR_42 in retain.py.", fake_llm, fake_embedder)
+    old_id = r1["fact_ids"][0]
+    fake_llm.override = _override(
+        "User hit an error in retain.py.",
+        [_fact("User hit an error in retain.py.", predicate="hit", obj="error", network="world", op="merge", target_id=f"fact:{old_id}")],
+        category="coding",
+    )
+    r2 = _run(conn, "I hit an error in retain.py.", fake_llm, fake_embedder)
+    assert r2["merged_fact_ids"] == [old_id]
+    text = conn.execute("SELECT text FROM facts WHERE id=?", (old_id,)).fetchone()[0]
+    assert "ERR_42" in text
+    assert conn.execute("SELECT count(*) FROM audit_log WHERE action='llm_merge_blocked'").fetchone()[0] == 1
+
+
 def test_ingest_continue_on_error(conn, fake_embedder, fake_llm, tmp_path):
     p = tmp_path / "sessions.jsonl"
     p.write_text(

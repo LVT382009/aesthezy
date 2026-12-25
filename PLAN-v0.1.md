@@ -909,7 +909,8 @@ README.md
 - `aesthezy/retain.py`: dedupe message trùng trong payload; giữ cùng message khác session/actor; `ingest_file(..., continue_on_error=True)` + CLI `--continue-on-error`; set `valid_to` cho fact/summary khi supersede theo event time của bản mới.
 - `aesthezy/recall.py`: `abstain_gate` option; `forget --query` không bị abstain; CLI `--no-abstain`.
 - `aesthezy/forget.py`: `dry_run` + CLI `--dry-run`.
-- `aesthezy/cli.py`: `aesthezy config list/get/set`, `aesthezy reindex`.
+- `aesthezy/cli.py`: `aesthezy config list/get/set`, `aesthezy reindex`, `aesthezy cleanup`; `aesthezy/maintenance.py` prune audit/cache/tombstones + optional vacuum.
+- `aesthezy/retain.py`: chặn merge rewrite nếu làm mất technical identifier của fact cũ (audit `llm_merge_blocked`).
 - `aesthezy/tui.py`: switch **Streaming (SSE)**, field **Max output tokens**, nút **Rebuild index**, tab **Lịch sử** (audit log); `_set_status` dùng `rich.text.Text` để không crash khi lỗi provider chứa `[` `]`/newline.
 - Tests: **147 test pass** (streaming SSE, config file/env, output token retry, duplicate payload, different-session source, ingest continue-on-error, schema migration, summary valid_to/as_of, forget dry-run, CLI config/reindex, TUI audit/reindex/max tokens/markup error).
 - Benchmark: LongMemEval oracle subset 10 câu với Pollinations Granite 8B: 6/10 đúng (8/10 hoàn tất; 2 lỗi JSON model 8B; evidence đúng 7/8 câu hoàn tất); z.ai `glm-4.7-flash` streaming smoke 1/1 đúng, 10 câu bị chặn bởi z.ai `1113 Insufficient balance or no resource package`.

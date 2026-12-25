@@ -353,6 +353,13 @@ def _supersede_summaries_for_fact(
     return superseded
 
 
+def _technical_identifiers(text: str) -> set[str]:
+    pattern = re.compile(
+        r"(?:[A-Z]{2,}_\d+|[\w-]+\.(?:py|js|ts|json|md|txt|onnx|db)|\d+\.\d+(?:\.\d+)?|\d{4}-\d{2}-\d{2}|https?://\S+)"
+    )
+    return set(pattern.findall(text or ""))
+
+
 def _fact_valid_from(conn: sqlite3.Connection, fact_id: int, fallback: int) -> int:
     row = conn.execute("SELECT valid_from FROM facts WHERE id=?", (fact_id,)).fetchone()
     return int(row["valid_from"]) if row and row["valid_from"] is not None else fallback
@@ -708,6 +715,18 @@ def retain(
                         continue
                     old_text = str(target_row["text"])
                     rewritten = " ".join(ftext.lower().split()) != " ".join(old_text.lower().split())
+                    if rewritten:
+                        missing_ids = sorted(_technical_identifiers(old_text) - _technical_identifiers(ftext))
+                        if missing_ids:
+                            rewritten = False
+                            db.audit(
+                                conn,
+                                "llm_merge_blocked",
+                                actor="llm",
+                                target_type="fact",
+                                target_id=target_id_int,
+                                detail={"reason": "identifier_loss", "missing": missing_ids[:10]},
+                            )
                     new_trust = "trusted" if f_trust == "trusted" else trust.min_trust([target_row["trust"], f_trust])
                     old_sources = trust.parse_source_ids(target_row["source_ids"])
                     new_sources = sorted(set(old_sources) | set(group_sources))

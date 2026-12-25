@@ -121,6 +121,7 @@ All commands print JSON by default (agent-friendly); add `--human` for readable 
 | `aesthezy audit` | Audit log |
 | `aesthezy config list/get/set` | Read or update DB settings (e.g. `llm.max_output_tokens`, `llm.stream`) |
 | `aesthezy reindex` | Rebuild the vector index from the `embeddings` table |
+| `aesthezy cleanup` | Prune old audit/cache/tombstones (`--audit-days`, `--cache-days`, `--tombstone-days`, `--vacuum`) |
 | `aesthezy models list/pull/verify` | Model management |
 | `aesthezy doctor [--ping]` | Environment / model / LLM checks (`--ping` sends a test request to the LLM) |
 
