@@ -22,6 +22,7 @@ def _fake_models(monkeypatch, fake_embedder, fake_reranker):
     monkeypatch.setattr("aesthezy.retain.get_embedder", lambda: fake_embedder)
     monkeypatch.setattr("aesthezy.recall.get_embedder", lambda: fake_embedder)
     monkeypatch.setattr("aesthezy.recall.get_reranker", lambda: fake_reranker)
+    monkeypatch.setattr("aesthezy.forget.get_embedder", lambda: fake_embedder)
 
 
 async def _wait_for(pilot, predicate, timeout: float = 15.0) -> None:
@@ -136,6 +137,16 @@ def test_tui_retain_recall_pin_forget(tmp_path, monkeypatch, mock_server, fake_e
             await pilot.pause()
             assert screen.conn.execute("SELECT count(*) FROM facts WHERE id=?", (oid,)).fetchone()[0] == 0
             await _wait_for(pilot, lambda: "Đã xoá" in screen.query_one("#mem_detail", Markdown).source)
+
+            screen.query_one("#mem_forget_query", Input).value = "dark mode"
+            await pilot.click("#mem_forget_query_btn")
+            await pilot.pause()
+            assert isinstance(app.screen, ConfirmScreen)
+            await pilot.click("#confirm_yes")
+            await _wait_for(
+                pilot,
+                lambda: "Đã xoá theo query" in screen.query_one("#mem_detail", Markdown).source,
+            )
 
             tabs.active = "tab_settings"
             screen.query_one("#set_base_url", Input).focus()

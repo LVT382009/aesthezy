@@ -160,6 +160,14 @@ def _worker_forget(db_path: Path, kind: str, oid: int) -> dict[str, Any]:
         conn.close()
 
 
+def _worker_forget_query(db_path: Path, query: str) -> dict[str, Any]:
+    conn = db.connect(db_path)
+    try:
+        return forget_memory(conn, db_path, query=query)
+    finally:
+        conn.close()
+
+
 def _worker_ping(cfg: dict[str, Any]) -> dict[str, Any]:
     conn = db.init_db(":memory:")
     try:
@@ -408,6 +416,9 @@ class MainScreen(Screen):
                                 allow_blank=False,
                             )
                             yield Button("Làm mới", id="mem_refresh", variant="default")
+                        with Horizontal(classes="form_row"):
+                            yield Input(placeholder="Forget theo query (ví dụ: ERR_42 retain.py)…", id="mem_forget_query")
+                            yield Button("Forget query", id="mem_forget_query_btn", variant="error")
                         with Horizontal(id="mem_split"):
                             with Vertical(id="mem_table_wrap"):
                                 yield DataTable(id="mem_table", cursor_type="row")
@@ -678,6 +689,8 @@ class MainScreen(Screen):
             self._review_selected(False)
         elif bid == "mem_forget":
             self._confirm_forget()
+        elif bid == "mem_forget_query_btn":
+            self._confirm_forget_query()
         elif bid == "set_save":
             self._save_settings()
         elif bid == "set_test":
@@ -779,6 +792,42 @@ class MainScreen(Screen):
             self._set_detail_buttons(None)
         except Exception as exc:
             self._set_detail(f"### Lỗi forget\n\n{exc}")
+        finally:
+            self._busy = False
+
+    def _confirm_forget_query(self) -> None:
+        query = self.query_one("#mem_forget_query", Input).value.strip()
+        if not query:
+            self._set_detail("### Forget theo query\n\nNhập query cần xoá trước.")
+            return
+
+        def callback(ok: bool | None) -> None:
+            if ok:
+                self.run_worker(self._do_forget_query(query), exclusive=True)
+
+        self.app.push_screen(
+            ConfirmScreen(f"Xoá thật mọi ký ức khớp query “{query}”? Hành động này không thể hoàn tác."),
+            callback,
+        )
+
+    async def _do_forget_query(self, query: str) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        self._set_detail("### Đang xoá theo query và kiểm chứng từng byte…")
+        try:
+            res = await asyncio.to_thread(_worker_forget_query, self.db_path, query)
+            self.selected = None
+            self._refresh_all()
+            self.query_one("#mem_detail", Markdown).update(
+                "### Đã xoá theo query\n\n"
+                f"- Facts: `{res.get('deleted_facts', 0)}`\n"
+                f"- Summaries: `{res.get('deleted_summaries', 0)}`\n"
+                f"- Clean: `{res.get('clean')}`"
+            )
+            self._set_detail_buttons(None)
+        except Exception as exc:
+            self._set_detail(f"### Lỗi forget query\n\n{exc}")
         finally:
             self._busy = False
 
