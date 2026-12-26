@@ -58,13 +58,48 @@ Latency (ms): retain p50=55091.69 p95=169043.43; recall p50=6479.76 p95=16822.33
 
 Notes: the two errors are LLM-output JSON failures from the small 8B model (both during retain). The 20-question run used the current code (streaming SSE, max output tokens 16384, schema v4). The reader/judge is the same small 8B model, so non-abstention accuracy is weak; this is not a claim about a stronger reader.
 
-## 3) z.ai GLM streaming smoke test
+## 3) 20-question stratified oracle subset — current LLM (TokenRouter DeepSeek)
+
+- Dataset: `longmemeval_oracle.json`, deterministic stratified selection seed 20261225 (20 questions; still a subset, not full LongMemEval-S).
+- Model: `deepseek/deepseek-v4.1-flash-1214-free` via `https://api.tokenrouter.com/v1` (current `~/.aesthezy/config.json` LLM; streaming SSE, thinking disabled). Decision model remains the fixed Pollinations `respan/span-01-lite`.
+- Overall: **16/20 correct (80.0%)**; **20/20 completed**; 0 errors.
+- Abstention: **8/8 correct (100.0%)**; non-abstention: **8/12 correct (66.7%)**.
+- By type: knowledge-update 4/4; multi-session 4/4; single-session-user 4/4; temporal-reasoning 3/4; single-session-assistant 1/2; single-session-preference 0/2.
+- Latency (ms): retain p50=54083.66 p95=103924.82; recall p50=6385.39 p95=8317.57; reader p50=5274.80 p95=15370.49; judge p50=6305.43 p95=20695.29.
+- Totals: 32 sessions, 378 messages, 236 active facts, 29 active summaries.
+
+| Question | Type | Correct | Abstain | Facts | Summaries | Error |
+|---|---|---|---|---|---|---|
+| 0f05491a | knowledge-update | True | False | 17 | 1 | |
+| 6aeb4375_abs | knowledge-update | True | True | 13 | 2 | |
+| a346bb18 | multi-session | True | False | 22 | 2 | |
+| eeda8a6d_abs | multi-session | True | True | 10 | 2 | |
+| 7e00a6cb | single-session-assistant | False | True | 1 | 1 | |
+| 09d032c9 | single-session-preference | False | True | 7 | 1 | |
+| c8c3f81d | single-session-user | True | False | 6 | 1 | |
+| bc8a6e93_abs | single-session-user | True | True | 9 | 1 | |
+| gpt4_65aabe59 | temporal-reasoning | True | False | 17 | 2 | |
+| gpt4_93159ced_abs | temporal-reasoning | True | False | 15 | 2 | |
+| 852ce960 | knowledge-update | True | False | 16 | 1 | |
+| 2133c1b5_abs | knowledge-update | True | True | 18 | 1 | |
+| 4adc0475 | multi-session | True | False | 15 | 2 | |
+| e5ba910e_abs | multi-session | True | False | 14 | 2 | |
+| 71a3fd6b | single-session-assistant | True | False | 7 | 1 | |
+| 57f827a0 | single-session-preference | False | True | 5 | 1 | |
+| f8c5f88b | single-session-user | True | False | 8 | 1 | |
+| 19b5f2b3_abs | single-session-user | True | True | 6 | 1 | |
+| cc6d1ec1 | temporal-reasoning | False | True | 17 | 2 | |
+| gpt4_70e84552_abs | temporal-reasoning | True | True | 13 | 2 | |
+
+Notes: this run used the current LLM config end-to-end (retain + reader + judge) with no env overrides; the 8B Granite run above is kept for comparison. Still a 20-question subset, not the full 500-question benchmark.
+
+## 4) z.ai GLM streaming smoke test
 
 - Model: `glm-4.7-flash` via `https://api.z.ai/api/paas/v4`, streaming SSE, thinking disabled.
 - 1-question oracle smoke: **1/1 correct**; retain p50=25412.01 ms; recall=13866.25 ms; reader=1075.7 ms; judge=10003.35 ms.
 - 10-question attempt was blocked by z.ai HTTP 429 code 1113: `Insufficient balance or no resource package. Please recharge.` (also observed code 1302 rate limit during rapid tests). No money was spent.
 
-## 4) Code changes in this pass (R20–R22)
+## 5) Code changes in this pass (R20–R22)
 
 - `LLMClient` SSE streaming (`stream: true`), parses `delta.content`/`reasoning_content`, fallback JSON responses; retry/backoff 429/5xx (2s → 5s → 10s → 20s → 40s); `llm.thinking` for z.ai/GLM; `max_output_tokens` default 16384 with auto-double up to 2 times capped 65536.
 - TUI Settings: Streaming (SSE), Max tokens, Timezone, Review updates, Min confidence, Rebuild index, doctor; Audit tab undo; pending review filter/count; detail shows pending review.
