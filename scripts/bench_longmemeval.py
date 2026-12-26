@@ -363,11 +363,17 @@ def main() -> int:
     ap.add_argument("--retries", type=int, default=2)
     ap.add_argument("--keep-dbs", action="store_true")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--shard-index", type=int, default=0, help="run only selected[shard_index::shard_count]")
+    ap.add_argument("--shard-count", type=int, default=1, help="number of parallel shards (default 1 = all)")
     args = ap.parse_args()
+    if args.shard_count < 1 or not (0 <= args.shard_index < args.shard_count):
+        ap.error("require shard_count >= 1 and 0 <= shard_index < shard_count")
 
     data_path = Path(args.data)
     data = json.loads(data_path.read_text(encoding="utf-8"))
     selected = select_questions(data, args.limit, args.seed)
+    if args.shard_count > 1:
+        selected = selected[args.shard_index::args.shard_count]
     out_path = Path(args.out) if args.out else data_path.with_name(f"bench_results_{data_path.stem}_{args.limit}.jsonl")
     report_path = Path(args.report) if args.report else out_path.with_suffix(".report.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -418,6 +424,8 @@ def main() -> int:
         "dataset_name": data_path.stem,
         "limit": args.limit,
         "seed": args.seed,
+        "shard_index": args.shard_index,
+        "shard_count": args.shard_count,
         "selection": [x["question_id"] for x in selected],
         "judge_model": "configured LLM (kilo-auto/free unless overridden)",
         "metrics": summarize(results),
