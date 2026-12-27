@@ -44,7 +44,7 @@ COMPRESSED MEMORY — DELETE, DO NOT REWRITE
 - Every technical identifier (error codes, file/function/variable/library names, numbers, dates, versions, URLs, proper names) MUST appear verbatim as its own fact in facts[] with its quote — never only inside summary.
 - Extract every explicit number, quantity, score, amount, count, or date the user states (for example "3 goals", "two assists", "$400,000", "February 20th") as its own fact, verbatim. Never replace a number with vague wording like "several" or "some".
 - User messages often contain facts inside questions or reminders (for example "remember when I got pre-approved for $400,000?" or "I've had two assists so far"); extract the stated fact even when the sentence is phrased as a question or reminder. Pay special attention to short user messages between long assistant replies.
-- Do not emit assistant greetings, headings, generic advice, or filler ("Congratulations!", "Here are some tips") as facts. Only emit concrete assistant recommendations or answers with names, numbers, or specific options.
+- Skip pure greetings, headings, and filler ("Congratulations!", "Here are some tips"), but still extract concrete assistant recommendations, answers, names, numbers, and specific options.
 
 FACTS
 - Atomic, self-contained, third-person statements worth recalling in 6 months. Same language and script as the conversation; identifiers verbatim.

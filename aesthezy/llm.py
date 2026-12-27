@@ -62,6 +62,16 @@ def _extract_json(text: str) -> dict[str, Any]:
     raise ValueError("not a JSON object")
 
 
+_QUOTA_RE = re.compile(r"(?i)(prevent abuse|free resources|not been recharged|free quota|recharge|insufficient balance|top up)")
+
+
+def _is_quota_message(text: str) -> bool:
+    t = str(text or "").strip()
+    if not t or len(t) > 800 or t.startswith("{"):
+        return False
+    return bool(_QUOTA_RE.search(t))
+
+
 def _content_text(value: Any) -> str:
     if isinstance(value, str):
         return value
@@ -256,6 +266,7 @@ class LLMClient:
         last_err: Exception | None = None
         attempts = 0
         length_retries = 0
+        quota_attempts = 0
         while True:
             attempts += 1
             body = dict(base_body)
@@ -279,6 +290,12 @@ class LLMClient:
                         time.sleep(min(30.0, 2.0 * attempts) * random.uniform(0.7, 1.3))
                         continue
                     raise LLMError(f"LLM returned empty content (finish_reason={finish})")
+                if _is_quota_message(content):
+                    if quota_attempts < 3:
+                        quota_attempts += 1
+                        time.sleep(10.0 * quota_attempts)
+                        continue
+                    raise LLMError(f"LLM provider quota/abuse message: {content[:200]}")
                 parsed = _extract_json(content)
                 _run_validator(validator, parsed)
                 self.conn.execute(
@@ -385,6 +402,7 @@ class LLMClient:
         http_attempt = 0
         length_retries = 0
         empty_retries = 0
+        quota_attempts = 0
         stream_override: bool | None = None
         attempts = 0
         while True:
@@ -418,6 +436,12 @@ class LLMClient:
                         stream_override = False if empty_retries == 1 else None
                         continue
                     raise LLMError(f"LLM returned empty content (finish_reason={finish})")
+                if _is_quota_message(content):
+                    if quota_attempts < 3:
+                        quota_attempts += 1
+                        time.sleep(10.0 * quota_attempts)
+                        continue
+                    raise LLMError(f"LLM provider quota/abuse message: {content[:200]}")
                 parsed = _extract_json(content)
                 _run_validator(validator, parsed)
                 self.conn.execute(
