@@ -838,11 +838,11 @@ def test_ingest_continue_on_error(conn, fake_embedder, fake_llm, tmp_path):
     original = fake_llm.chat_json
     calls = {"n": 0}
 
-    def flaky(system, user):
+    def flaky(system, user, **kwargs):
         calls["n"] += 1
         if calls["n"] == 2:
             raise LLMError("boom")
-        return original(system, user)
+        return original(system, user, **kwargs)
 
     fake_llm.chat_json = flaky
     res = ingest_file(conn, p, embedder=fake_embedder, llm=fake_llm, continue_on_error=True)

@@ -67,7 +67,7 @@ def test_invalid_json_retry(conn, mock_server):
     out = client.chat_json("sys", "hello")
     assert out["summary"]
     assert len(mock_server.requests) == 2
-    assert "Return ONLY a single valid JSON object" in mock_server.requests[1]["body"]["messages"][1]["content"]
+    assert "Your previous output was not valid JSON" in mock_server.requests[1]["body"]["messages"][1]["content"]
 
 
 def test_invalid_json_twice_raises(conn, mock_server):
@@ -108,7 +108,7 @@ def test_ping_success_and_failure(conn, mock_server):
     mock_server.responses.extend([bad, bad])
     with pytest.raises(LLMError):
         client.ping()
-    assert conn.execute("SELECT count(*) FROM audit_log WHERE action='llm_call' AND detail LIKE '%\"ok\": false%'").fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM audit_log WHERE action='llm_ping' AND detail LIKE '%\"ok\": false%'").fetchone()[0] == 1
 
 
 def test_ping_not_configured_and_disabled(conn):
@@ -141,7 +141,7 @@ def test_chat_json_streaming_can_be_disabled(conn, mock_server):
 
 def test_resolve_llm_config_reads_stream_and_thinking_from_file(conn, tmp_path, monkeypatch):
     monkeypatch.setenv("AESTHEZY_HOME", str(tmp_path / "home"))
-    (tmp_path / "home").mkdir()
+    (tmp_path / "home").mkdir(exist_ok=True)
     (tmp_path / "home" / "config.json").write_text(
         json.dumps(
             {
@@ -167,7 +167,7 @@ def test_length_retry_doubles_and_stops(conn, mock_server):
     bad = (200, {"choices": [{"message": {"content": ""}, "finish_reason": "length"}]})
     mock_server.responses.extend([bad, bad, bad])
     client = LLMClient(conn, cfg=_cfg(mock_server.base_url, max_output_tokens=100))
-    with pytest.raises(LLMError, match="empty content"):
+    with pytest.raises(LLMError, match="truncated"):
         client.chat_json("sys", "long")
     assert [r["body"]["max_tokens"] for r in mock_server.requests] == [100, 200, 400]
 

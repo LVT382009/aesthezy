@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import random
 import re
 import time
 import urllib.error
@@ -14,6 +15,26 @@ from .util import sha256_text
 
 class LLMError(RuntimeError):
     pass
+
+
+class LLMTruncatedError(LLMError):
+    pass
+
+
+class _SchemaError(ValueError):
+    pass
+
+
+def _run_validator(validator: Any, value: Any) -> bool:
+    if validator is None:
+        return True
+    try:
+        result = validator(value)
+    except Exception as exc:
+        raise _SchemaError(str(exc)) from exc
+    if result is False:
+        raise _SchemaError("schema validation failed")
+    return True
 
 
 def _strip_code_fence(text: str) -> str:
@@ -185,12 +206,21 @@ class LLMClient:
             'You are a health check. Reply with ONLY one JSON object: {"ok": true}',
             "ping",
             use_cache=False,
+            count_limit=False,
+            audit_action="llm_ping",
         )
         if not isinstance(res, dict):
             raise LLMError("LLM ping returned non-object JSON")
         return res
 
-    def chat_json_raw(self, user_content: str, use_cache: bool = True) -> dict[str, Any]:
+    def chat_json_raw(
+        self,
+        user_content: str,
+        use_cache: bool = True,
+        validator: Any = None,
+        count_limit: bool = True,
+        audit_action: str = "llm_call",
+    ) -> dict[str, Any]:
         """Send one raw user message (for specialized decision models) and parse JSON."""
         if not self.cfg.get("configured"):
             raise LLMError(
@@ -199,65 +229,116 @@ class LLMClient:
             )
         if not self.cfg.get("enabled"):
             raise LLMError("LLM provider is disabled (offline mode or llm.enabled=false).")
-        if self._calls_today() >= int(self.cfg.get("max_calls_per_day", 500)):
-            raise LLMError(
-                f"daily LLM call limit reached (llm.max_calls_per_day={self.cfg.get('max_calls_per_day')})"
-            )
-        cache_key = sha256_text(f"{self.model}|raw|{user_content}")
+        cache_key = sha256_text(
+            f"{self.cfg.get('base_url', '')}|{self.model}|{self.cfg.get('temperature', 0.0)}|"
+            f"{self.cfg.get('max_output_tokens', 16384)}|{self.cfg.get('thinking', 'auto')}|raw|{user_content}"
+        )
         if use_cache:
             row = self.conn.execute("SELECT output FROM llm_cache WHERE key = ?", (cache_key,)).fetchone()
             if row is not None:
                 try:
-                    return json.loads(row[0])
-                except ValueError:
+                    cached = json.loads(row[0])
+                    if _run_validator(validator, cached):
+                        return cached
+                except Exception:
                     pass
+        if count_limit and self._calls_today() >= int(self.cfg.get("max_calls_per_day", 500)):
+            raise LLMError(
+                f"daily LLM call limit reached (llm.max_calls_per_day={self.cfg.get('max_calls_per_day')})"
+            )
         started = time.time()
-        body = {
+        base_body = {
             "model": self.model,
             "messages": [{"role": "user", "content": user_content}],
             "temperature": float(self.cfg.get("temperature", 0.0)),
+            "max_tokens": int(self.cfg.get("max_output_tokens", 16384)),
         }
-        try:
-            data = self._post(body, stream=False)
-            choice = data["choices"][0]
-            content = choice["message"].get("content") or ""
-            if not content.strip():
-                raise LLMError(f"LLM returned empty content (finish_reason={choice.get('finish_reason')})")
-            parsed = _extract_json(content)
-            self.conn.execute(
-                "INSERT OR REPLACE INTO llm_cache(key, model, prompt_hash, input_hash, output, created_at) VALUES (?,?,?,?,?,?)",
-                (
-                    cache_key,
-                    self.model,
-                    sha256_text("raw"),
-                    sha256_text(user_content),
-                    json.dumps(parsed, ensure_ascii=False),
-                    db.now_ts(),
-                ),
-            )
-            db.audit(
-                self.conn,
-                "llm_call",
-                actor="llm",
-                target_type="model",
-                target_id=self.model,
-                detail={"ok": True, "ms": int((time.time() - started) * 1000), "raw": True},
-            )
-            return parsed
-        except Exception as exc:  # noqa: BLE001
-            db.audit(
-                self.conn,
-                "llm_call",
-                actor="llm",
-                target_type="model",
-                target_id=self.model,
-                detail={"ok": False, "ms": int((time.time() - started) * 1000), "raw": True, "error": str(exc)[:300]},
-            )
-            if isinstance(exc, LLMError):
-                raise
-            raise LLMError(f"LLM call failed: {exc}") from exc
+        last_err: Exception | None = None
+        attempts = 0
+        length_retries = 0
+        while True:
+            attempts += 1
+            body = dict(base_body)
+            try:
+                data = self._post(body, stream=False)
+                choice = data["choices"][0]
+                finish = choice.get("finish_reason")
+                content = choice["message"].get("content") or ""
+                if finish in {"length", "max_tokens"}:
+                    current_max = int(base_body["max_tokens"])
+                    next_max = min(65536, current_max * 2)
+                    if length_retries < 2 and next_max > current_max:
+                        base_body["max_tokens"] = next_max
+                        length_retries += 1
+                        continue
+                    raise LLMTruncatedError(
+                        f"LLM output truncated (finish_reason={finish}, max_tokens={current_max})"
+                    )
+                if not content.strip():
+                    if attempts < 4:
+                        time.sleep(min(30.0, 2.0 * attempts) * random.uniform(0.7, 1.3))
+                        continue
+                    raise LLMError(f"LLM returned empty content (finish_reason={finish})")
+                parsed = _extract_json(content)
+                _run_validator(validator, parsed)
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO llm_cache(key, model, prompt_hash, input_hash, output, created_at) VALUES (?,?,?,?,?,?)",
+                    (
+                        cache_key,
+                        self.model,
+                        sha256_text("raw"),
+                        sha256_text(user_content),
+                        json.dumps(parsed, ensure_ascii=False),
+                        db.now_ts(),
+                    ),
+                )
+                db.audit(
+                    self.conn,
+                    audit_action,
+                    actor="llm",
+                    target_type="model",
+                    target_id=self.model,
+                    detail={"ok": True, "ms": int((time.time() - started) * 1000), "raw": True, "attempt": attempts},
+                )
+                return parsed
+            except LLMTruncatedError as exc:
+                last_err = exc
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+                msg = str(exc)
+                retryable = (
+                    "HTTP 429" in msg
+                    or "HTTP 5" in msg
+                    or "request failed" in msg
+                    or "empty content" in msg
+                    or isinstance(exc, ValueError)
+                )
+                if retryable and attempts < 4:
+                    time.sleep(min(30.0, 2.0 * attempts) * random.uniform(0.7, 1.3))
+                    continue
+                break
+        db.audit(
+            self.conn,
+            audit_action,
+            actor="llm",
+            target_type="model",
+            target_id=self.model,
+            detail={"ok": False, "ms": int((time.time() - started) * 1000), "raw": True, "error": str(last_err)[:300]},
+        )
+        if isinstance(last_err, LLMError):
+            raise last_err
+        raise LLMError(f"LLM call failed: {last_err}") from last_err
 
-    def chat_json(self, system: str, user: str, use_cache: bool = True) -> dict[str, Any]:
+    def chat_json(
+        self,
+        system: str,
+        user: str,
+        use_cache: bool = True,
+        validator: Any = None,
+        count_limit: bool = True,
+        audit_action: str = "llm_call",
+    ) -> dict[str, Any]:
         if not self.cfg.get("configured"):
             raise LLMError(
                 "LLM provider is not configured. Set llm.base_url + llm.model (+ llm.api_key) "
@@ -265,21 +346,26 @@ class LLMClient:
             )
         if not self.cfg.get("enabled"):
             raise LLMError("LLM provider is disabled (offline mode or llm.enabled=false).")
-        if self._calls_today() >= int(self.cfg.get("max_calls_per_day", 500)):
-            raise LLMError(
-                f"daily LLM call limit reached (llm.max_calls_per_day={self.cfg.get('max_calls_per_day')})"
-            )
 
         prompt_hash = sha256_text(system)
         input_hash = sha256_text(user)
-        cache_key = sha256_text(f"{self.model}|{prompt_hash}|{input_hash}")
+        cache_key = sha256_text(
+            f"{self.cfg.get('base_url', '')}|{self.model}|{self.cfg.get('temperature', 0.0)}|"
+            f"{self.cfg.get('max_output_tokens', 16384)}|{self.cfg.get('thinking', 'auto')}|{prompt_hash}|{input_hash}"
+        )
         if use_cache:
             row = self.conn.execute("SELECT output FROM llm_cache WHERE key = ?", (cache_key,)).fetchone()
             if row is not None:
                 try:
-                    return json.loads(row[0])
-                except ValueError:
+                    cached = json.loads(row[0])
+                    if _run_validator(validator, cached):
+                        return cached
+                except Exception:
                     pass
+        if count_limit and self._calls_today() >= int(self.cfg.get("max_calls_per_day", 500)):
+            raise LLMError(
+                f"daily LLM call limit reached (llm.max_calls_per_day={self.cfg.get('max_calls_per_day')})"
+            )
 
         base_body: dict[str, Any] = {
             "model": self.model,
@@ -294,76 +380,103 @@ class LLMClient:
         last_err: Exception | None = None
         use_response_format = True
         json_attempt = 0
+        schema_attempt = 0
+        retry_note = ""
         http_attempt = 0
         length_retries = 0
+        empty_retries = 0
+        stream_override: bool | None = None
         attempts = 0
         while True:
             attempts += 1
             body = dict(base_body)
             if use_response_format:
                 body["response_format"] = {"type": "json_object"}
-            if json_attempt == 1:
+            if retry_note:
                 body["messages"] = [
                     {"role": "system", "content": system},
-                    {
-                        "role": "user",
-                        "content": user + "\n\nReturn ONLY a single valid JSON object, no prose, no markdown.",
-                    },
+                    {"role": "user", "content": user + retry_note},
                 ]
             try:
-                data = self._post(body)
+                data = self._post(body, stream=stream_override)
                 choice = data["choices"][0]
+                finish = choice.get("finish_reason")
                 content = choice["message"].get("content") or ""
-                if not content.strip():
-                    finish = choice.get("finish_reason")
+                if finish in {"length", "max_tokens"}:
                     current_max = int(base_body["max_tokens"])
                     next_max = min(65536, current_max * 2)
-                    if finish == "length" and json_attempt == 0 and length_retries < 2 and next_max > current_max:
+                    if length_retries < 2 and next_max > current_max:
                         base_body["max_tokens"] = next_max
                         length_retries += 1
                         continue
-                    raise LLMError(
-                        f"LLM returned empty content (finish_reason={finish}); "
-                        "if this is a reasoning model, increase llm.max_output_tokens"
+                    raise LLMTruncatedError(
+                        f"LLM output truncated (finish_reason={finish}, max_tokens={current_max})"
                     )
+                if not content.strip():
+                    if empty_retries < 2:
+                        empty_retries += 1
+                        stream_override = False if empty_retries == 1 else None
+                        continue
+                    raise LLMError(f"LLM returned empty content (finish_reason={finish})")
                 parsed = _extract_json(content)
+                _run_validator(validator, parsed)
                 self.conn.execute(
                     "INSERT OR REPLACE INTO llm_cache(key, model, prompt_hash, input_hash, output, created_at) VALUES (?,?,?,?,?,?)",
                     (cache_key, self.model, prompt_hash, input_hash, json.dumps(parsed, ensure_ascii=False), db.now_ts()),
                 )
                 db.audit(
                     self.conn,
-                    "llm_call",
+                    audit_action,
                     actor="llm",
                     target_type="model",
                     target_id=self.model,
                     detail={"ok": True, "ms": int((time.time() - started) * 1000), "attempt": attempts},
                 )
                 return parsed
+            except LLMTruncatedError as exc:
+                last_err = exc
+                break
             except LLMError as exc:
                 last_err = exc
                 msg = str(exc)
                 if "response_format" in msg and json_attempt == 0:
                     use_response_format = False
                     continue
-                if ("HTTP 429" in msg or "HTTP 5" in msg or "request failed" in msg) and http_attempt < 4:
-                    delay = 2.0 if http_attempt == 0 else min(60.0, 5.0 * (2 ** (http_attempt - 1)))
-                    time.sleep(delay)
+                if ("HTTP 429" in msg or "HTTP 5" in msg or "request failed" in msg) and http_attempt < 6:
+                    base_delay = 2.0 if http_attempt == 0 else min(90.0, 5.0 * (2 ** (http_attempt - 1)))
+                    time.sleep(base_delay * random.uniform(0.7, 1.3))
                     http_attempt += 1
+                    continue
+                break
+            except _SchemaError as exc:
+                last_err = exc
+                if schema_attempt == 0:
+                    schema_attempt = 1
+                    retry_note = (
+                        f"\n\nYour previous output did not match the required schema: {exc}. "
+                        "Return ONLY one valid JSON object matching the schema."
+                    )
                     continue
                 break
             except (ValueError, KeyError, IndexError, TypeError) as exc:
                 last_err = exc
                 if json_attempt == 0:
                     json_attempt = 1
+                    use_response_format = False
+                    retry_note = (
+                        f"\n\nYour previous output was not valid JSON: {exc}. "
+                        "Return ONLY one valid JSON object."
+                    )
                     continue
                 break
         db.audit(
             self.conn,
-            "llm_call",
+            audit_action,
             actor="llm",
             target_type="model",
             target_id=self.model,
             detail={"ok": False, "ms": int((time.time() - started) * 1000), "error": str(last_err)[:300]},
         )
-        raise LLMError(f"LLM call failed: {last_err}")
+        if isinstance(last_err, LLMError):
+            raise last_err
+        raise LLMError(f"LLM call failed: {last_err}") from last_err

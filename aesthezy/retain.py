@@ -361,8 +361,13 @@ def _technical_identifiers(text: str) -> set[str]:
 
 
 def _fact_valid_from(conn: sqlite3.Connection, fact_id: int, fallback: int) -> int:
-    row = conn.execute("SELECT valid_from FROM facts WHERE id=?", (fact_id,)).fetchone()
-    return int(row["valid_from"]) if row and row["valid_from"] is not None else fallback
+    row = conn.execute("SELECT valid_from, mentioned_at FROM facts WHERE id=?", (fact_id,)).fetchone()
+    if row is not None:
+        if row["valid_from"] is not None:
+            return int(row["valid_from"])
+        if row["mentioned_at"] is not None:
+            return int(row["mentioned_at"])
+    return fallback
 
 
 def _apply_supersede(
@@ -446,7 +451,8 @@ def retain(
     if not messages:
         raise RetainError("no non-empty messages to retain")
 
-    embedder = embedder or get_embedder()
+    embedder = embedder or get_embedder(conn)
+    index.ensure_model(conn, str(embedder.model_id))
     categories = categories or config.get_categories(conn)
     redact_email = bool(config.get_setting(conn, "redact.email", True))
     redact_phone = bool(config.get_setting(conn, "redact.phone", False))
@@ -796,20 +802,23 @@ def retain(
 
                 if op == "skip" and target_row is not None:
                     detail = {"text_hash": fhash[:16], "sources": group_sources}
+                    old_sources = trust.parse_source_ids(target_row["source_ids"])
+                    new_sources = sorted(set(old_sources) | set(group_sources))
+                    new_conf = max(float(target_row["confidence"] or 0), float(fact["confidence"]))
+                    new_mentioned = (
+                        target_row["mentioned_at"] if target_row["mentioned_at"] is not None else valid_to
+                    )
                     if f_trust == "trusted" and target_row["trust"] != "trusted":
-                        old_sources = trust.parse_source_ids(target_row["source_ids"])
-                        new_sources = sorted(set(old_sources) | set(group_sources))
                         conn.execute(
                             "UPDATE facts SET trust='trusted', status='active', mentioned_at=?, confidence=?, source_ids=?, updated_at=? WHERE id=?",
-                            (
-                                max(target_row["mentioned_at"] or 0, valid_to),
-                                max(float(target_row["confidence"] or 0), float(fact["confidence"])),
-                                json.dumps(new_sources),
-                                now,
-                                target_id_int,
-                            ),
+                            (new_mentioned, new_conf, json.dumps(new_sources), now, target_id_int),
                         )
                         detail["upgraded"] = True
+                    elif f_trust == "trusted" and target_row["trust"] == "trusted":
+                        conn.execute(
+                            "UPDATE facts SET mentioned_at=?, confidence=?, source_ids=?, updated_at=? WHERE id=?",
+                            (new_mentioned, new_conf, json.dumps(new_sources), now, target_id_int),
+                        )
                     db.audit(conn, "llm_skip", actor="llm", target_type="fact", target_id=target_id_int, detail=detail)
                     skipped_fact_ids.append(target_id_int)
                     continue
@@ -823,8 +832,9 @@ def retain(
                 nearest = index.search_facts(conn, bank_id, fvec, k=5)
 
                 if op == "add" and not review_pending:
-                    # Semantic dedup safety net: cosine distance < threshold AND same slot/object/hash.
+                    # Semantic dedup safety net: cosine distance < threshold AND same slot/hash.
                     merged = False
+                    blocked_audit_done = False
                     for cand_id, dist in nearest:
                         if dist >= dedup_max_distance:
                             continue
@@ -836,10 +846,6 @@ def retain(
                             and cand["subject"].strip().lower() == fact["subject"].strip().lower()
                             and cand["predicate"].strip().lower() == fact["predicate"].strip().lower()
                         )
-                        same_object = bool(
-                            cand["object"] and fact.get("object")
-                            and cand["object"].strip().lower() == fact["object"].strip().lower()
-                        )
                         different_object = bool(
                             cand["object"] and fact.get("object")
                             and cand["object"].strip().lower() != fact["object"].strip().lower()
@@ -848,31 +854,78 @@ def retain(
                         neg_mismatch = bool(_NEG_RE.search(cand["text"])) != bool(_NEG_RE.search(ftext))
                         if neg_mismatch:
                             continue
-                        if same_hash or same_object or (same_slot and not different_object):
-                            old_sources = trust.parse_source_ids(cand["source_ids"])
-                            new_sources = sorted(set(old_sources) | set(group_sources))
-                            new_trust = trust.min_trust([cand["trust"], f_trust])
-                            conn.execute(
-                                "UPDATE facts SET mentioned_at=?, confidence=?, source_ids=?, trust=?, updated_at=? WHERE id=?",
-                                (
-                                    max(cand["mentioned_at"] or 0, valid_to),
-                                    max(float(cand["confidence"] or 0), float(fact["confidence"])),
-                                    json.dumps(new_sources),
-                                    new_trust,
-                                    now,
-                                    cand_id,
-                                ),
-                            )
-                            db.audit(
-                                conn,
-                                "dedup_merge",
-                                actor="system",
-                                target_type="fact",
-                                target_id=cand_id,
-                                detail={"distance": round(dist, 4), "new_text_hash": fhash[:16]},
-                            )
-                            merged = True
-                            break
+                        if not (same_hash or (same_slot and not different_object)):
+                            continue
+                        cand_trust = cand["trust"]
+                        new_trust_in = f_trust
+                        if cand_trust == "trusted" and new_trust_in == "quarantined":
+                            if not blocked_audit_done:
+                                db.audit(
+                                    conn,
+                                    "dedup_blocked_quarantined",
+                                    actor="system",
+                                    target_type="fact",
+                                    target_id=cand_id,
+                                    detail={"distance": round(dist, 4), "new_text_hash": fhash[:16]},
+                                )
+                                blocked_audit_done = True
+                            continue
+                        if cand_trust != "trusted" and new_trust_in == "trusted":
+                            if not blocked_audit_done:
+                                db.audit(
+                                    conn,
+                                    "dedup_blocked_trust",
+                                    actor="system",
+                                    target_type="fact",
+                                    target_id=cand_id,
+                                    detail={"distance": round(dist, 4), "new_text_hash": fhash[:16]},
+                                )
+                                blocked_audit_done = True
+                            continue
+                        if cand_trust != new_trust_in and not (
+                            cand_trust == "trusted" and new_trust_in == "untrusted"
+                        ):
+                            continue
+                        if cand_trust == "trusted" and new_trust_in == "untrusted":
+                            new_trust = "trusted"
+                            trust_action = "upgrade"
+                            audit_action = "dedup_upgrade"
+                        else:
+                            new_trust = cand_trust
+                            trust_action = "merge"
+                            audit_action = "dedup_merge"
+                        old_sources = trust.parse_source_ids(cand["source_ids"])
+                        new_sources = sorted(set(old_sources) | set(group_sources))
+                        new_mentioned = (
+                            cand["mentioned_at"] if cand["mentioned_at"] is not None else valid_to
+                        )
+                        conn.execute(
+                            "UPDATE facts SET mentioned_at=?, confidence=?, source_ids=?, trust=?, updated_at=? WHERE id=?",
+                            (
+                                new_mentioned,
+                                max(float(cand["confidence"] or 0), float(fact["confidence"])),
+                                json.dumps(new_sources),
+                                new_trust,
+                                now,
+                                cand_id,
+                            ),
+                        )
+                        db.audit(
+                            conn,
+                            audit_action,
+                            actor="system",
+                            target_type="fact",
+                            target_id=cand_id,
+                            detail={
+                                "distance": round(dist, 4),
+                                "new_text_hash": fhash[:16],
+                                "trust_action": trust_action,
+                                "cand_trust": cand_trust,
+                                "new_trust": new_trust,
+                            },
+                        )
+                        merged = True
+                        break
                     if merged:
                         continue
 
@@ -1135,7 +1188,7 @@ def ingest_file(
     llm = llm or LLMClient(conn, offline=offline)
     if not llm.enabled:
         raise RetainError("LLM provider is required for retain/ingest (raw messages are never stored).")
-    embedder = embedder or get_embedder()
+    embedder = embedder or get_embedder(conn)
 
     sessions: dict[str, list[dict[str, Any]]] = {}
     order: list[str] = []

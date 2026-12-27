@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -118,7 +119,13 @@ def cmd_retain(args: argparse.Namespace) -> int:
 def cmd_recall(args: argparse.Namespace) -> int:
     conn, _ = _open(args)
     try:
-        as_of = db.parse_ts(args.as_of, tz=config.get_timezone(conn)) if args.as_of else None
+        tz = config.get_timezone(conn)
+        as_of = None
+        if args.as_of:
+            date_only = bool(re.fullmatch(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}", str(args.as_of).strip()))
+            parsed_as_of = db.parse_ts(args.as_of, tz=tz)
+            as_of = db.day_end(parsed_as_of, tz=tz) if date_only and not getattr(args, "as_of_exact", False) else parsed_as_of
+        now = db.parse_ts(args.now, tz=tz) if getattr(args, "now", None) else None
         res = recall_mod.recall(
             conn,
             args.query,
@@ -126,6 +133,7 @@ def cmd_recall(args: argparse.Namespace) -> int:
             k=args.k,
             category=args.category,
             as_of=as_of,
+            now=now,
             include_quarantined=args.include_quarantined,
             use_core=not args.no_core,
             use_rerank=not args.no_rerank,
@@ -304,6 +312,18 @@ def cmd_audit(args: argparse.Namespace) -> int:
         conn.close()
 
 
+def _is_secret_key(key: str) -> bool:
+    k = str(key or "").strip().lower().replace("-", "_")
+    if not k:
+        return False
+    last = k.split(".")[-1]
+    if last in {"api_key", "secret", "password", "access_token", "auth_token", "bearer"}:
+        return True
+    if last.endswith(("_key", "_secret", "_password", "_token")):
+        return True
+    return any(part in k for part in ("api_key", "secret", "password"))
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     conn, _ = _open(args)
     try:
@@ -312,9 +332,10 @@ def cmd_config(args: argparse.Namespace) -> int:
             out: dict[str, Any] = {}
             for row in conn.execute("SELECT key, value FROM settings ORDER BY key"):
                 try:
-                    out[row["key"]] = json.loads(row["value"])
+                    value = json.loads(row["value"])
                 except (TypeError, ValueError):
-                    out[row["key"]] = row["value"]
+                    value = row["value"]
+                out[row["key"]] = "<redacted>" if _is_secret_key(row["key"]) else value
             _emit(out, args.human, json.dumps(out, ensure_ascii=False, indent=2))
             return 0
         key = args.key
@@ -331,8 +352,12 @@ def cmd_config(args: argparse.Namespace) -> int:
                     value = json.loads(row["value"])
                 except (TypeError, ValueError):
                     value = row["value"]
-            out = {"key": key, "value": value}
-            _emit(out, args.human, f"{key} = {value}")
+            if _is_secret_key(key):
+                out = {"key": key, "value": "<redacted>", "has_value": bool(value)}
+                _emit(out, args.human, f"{key} = <redacted>")
+            else:
+                out = {"key": key, "value": value}
+                _emit(out, args.human, f"{key} = {value}")
             return 0
         if action == "set":
             if args.value is None:
@@ -346,8 +371,12 @@ def cmd_config(args: argparse.Namespace) -> int:
                 value = config.validate_timezone(str(value))
             config.set_setting(conn, key, value)
             conn.commit()
-            out = {"key": key, "value": value}
-            _emit(out, args.human, f"{key} = {value}")
+            if _is_secret_key(key):
+                out = {"key": key, "value": "<redacted>", "has_value": bool(value)}
+                _emit(out, args.human, f"{key} = <redacted>")
+            else:
+                out = {"key": key, "value": value}
+                _emit(out, args.human, f"{key} = {value}")
             return 0
         return _fail(f"unknown config action: {action}")
     except Exception as exc:
@@ -359,7 +388,24 @@ def cmd_config(args: argparse.Namespace) -> int:
 def cmd_reindex(args: argparse.Namespace) -> int:
     conn, _ = _open(args)
     try:
-        res = index.rebuild(conn, model_id=args.model)
+        with conn:
+            if getattr(args, "reembed", False):
+                res = index.reembed(conn)
+                model_id = str(res.get("model") or "")
+            else:
+                model_id = str(args.model or index.active_model(conn) or config.DEFAULTS["embedding.fast.model"])
+                res = index.rebuild(conn, model_id=model_id)
+            facts_total = int(conn.execute("SELECT count(*) FROM facts").fetchone()[0])
+            summaries_total = int(conn.execute("SELECT count(*) FROM summaries").fetchone()[0])
+            if facts_total + summaries_total > 0:
+                cov = index.embedding_coverage(conn, model_id).get(model_id) or {}
+                vc = index.counts(conn)
+                if not cov.get("full") or int(vc["vec_facts_fast"]) < facts_total or int(vc["vec_summaries_fast"]) < summaries_total:
+                    raise RuntimeError(
+                        f"no/partial embeddings for model {model_id} "
+                        f"({cov.get('facts', 0)}/{facts_total} facts, {cov.get('summaries', 0)}/{summaries_total} summaries); "
+                        "run: aesthezy reindex --reembed"
+                    )
         _emit(res, args.human, json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:
@@ -457,6 +503,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--k", type=int, default=5)
     s.add_argument("--category", default=None)
     s.add_argument("--as-of", default=None)
+    s.add_argument("--as-of-exact", action="store_true", help="treat --as-of date as exact midnight instead of inclusive day end")
+    s.add_argument("--now", default=None, help="override current time for relative time hints")
     s.add_argument("--no-core", action="store_true")
     s.add_argument("--no-rerank", action="store_true")
     s.add_argument("--no-decision", action="store_true", help="skip the decision model (threshold-only abstention)")
@@ -517,6 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("reindex", help="rebuild the vector index from embeddings")
     s.add_argument("--model", default=None, help="embedding model id (default: all)")
+    s.add_argument("--reembed", action="store_true", help="re-encode all facts/summaries with the active embedding model")
     s.set_defaults(func=cmd_reindex)
 
     s = sub.add_parser("cleanup", help="prune old audit/cache/tombstones")

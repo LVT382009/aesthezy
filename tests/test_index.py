@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from aesthezy import index
 
@@ -45,6 +46,33 @@ def test_rebuild_from_embeddings(conn, fake_embedder):
     out = index.rebuild(conn, fake_embedder.model_id)
     assert out["facts"] == 1
     assert index.counts(conn)["vec_facts_fast"] == 1
+
+
+def test_reembed_rebuilds_all_vectors(conn, fake_embedder):
+    f1 = _insert_fact(conn, "hello world", "h1")
+    conn.execute(
+        "INSERT INTO summaries(bank_id, scope, category, text, content_hash, created_at, updated_at) "
+        "VALUES ('default','window','other','summary text','hs',1,1)"
+    )
+    sid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+    assert index.needs_reembed(conn, fake_embedder.model_id) is True
+    out = index.reembed(conn, embedder=fake_embedder)
+    assert out["model"] == fake_embedder.model_id
+    assert out["facts"] == 1
+    assert out["summaries"] == 1
+    assert out["indexed"]["facts"] == 1
+    assert out["indexed"]["summaries"] == 1
+    assert index.needs_reembed(conn, fake_embedder.model_id) is False
+    assert index.active_model(conn) == fake_embedder.model_id
+    assert index.search_facts(conn, "default", fake_embedder.encode(["hello world"])[0], k=5)[0][0] == f1
+    assert index.search_summaries(conn, "default", fake_embedder.encode(["summary text"])[0], k=5)[0][0] == sid
+
+
+def test_ensure_model_rejects_mismatch(conn, fake_embedder):
+    f1 = _insert_fact(conn, "hello world", "h1")
+    index.store_embedding(conn, "fact", f1, "other-model", fake_embedder.encode(["hello world"])[0], 1)
+    with pytest.raises(RuntimeError, match="reindex --reembed"):
+        index.ensure_model(conn, fake_embedder.model_id)
 
 
 def test_summary_vectors(conn, fake_embedder):

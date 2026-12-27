@@ -30,6 +30,7 @@ from textual.widgets import (
 )
 
 from . import Memory, config, db, doctor, index, undo as undo_mod
+from .embed import build_embedder, get_embedder
 from .forget import forget as forget_memory
 from .llm import LLMClient
 from .recall import recall
@@ -122,6 +123,26 @@ def _save_decision_config(enabled: bool, api_key: str) -> None:
     config.save_file_config(cfg)
 
 
+def _load_embedding_config() -> dict[str, Any]:
+    cfg = config.load_file_config()
+    return dict(cfg.get("embedding")) if isinstance(cfg.get("embedding"), dict) else {}
+
+
+def _embedding_key_set(emb: dict[str, Any] | None = None) -> bool:
+    emb = emb if emb is not None else _load_embedding_config()
+    return bool(os.environ.get("AESTHEZY_EMBEDDING_API_KEY") or str(emb.get("api_key") or "").strip())
+
+
+def _save_embedding_config(provider: str, api_key: str) -> None:
+    cfg = config.load_file_config()
+    emb = dict(cfg.get("embedding")) if isinstance(cfg.get("embedding"), dict) else {}
+    emb["provider"] = "remote" if str(provider).strip().lower() == "remote" else "local"
+    if api_key.strip():
+        emb["api_key"] = api_key.strip()
+    cfg["embedding"] = emb
+    config.save_file_config(cfg)
+
+
 def _llm_configured_for(path: Path) -> bool:
     try:
         conn = db.connect(path)
@@ -187,11 +208,51 @@ def _worker_ping(cfg: dict[str, Any]) -> dict[str, Any]:
 def _worker_reindex(db_path: Path) -> dict[str, Any]:
     conn = db.connect(db_path)
     try:
-        res = index.rebuild(conn)
+        with conn:
+            embedder = get_embedder(conn)
+            if index.needs_reembed(conn, embedder.model_id):
+                res = index.reembed(conn, embedder=embedder)
+                model_id = str(res.get("model") or embedder.model_id)
+            else:
+                model_id = str(embedder.model_id)
+                res = index.rebuild(conn, model_id=model_id)
+            facts_total = int(conn.execute("SELECT count(*) FROM facts").fetchone()[0])
+            summaries_total = int(conn.execute("SELECT count(*) FROM summaries").fetchone()[0])
+            if facts_total + summaries_total > 0:
+                cov = index.embedding_coverage(conn, model_id).get(model_id) or {}
+                vc = index.counts(conn)
+                if not cov.get("full") or int(vc["vec_facts_fast"]) < facts_total or int(vc["vec_summaries_fast"]) < summaries_total:
+                    raise RuntimeError(
+                        f"no/partial embeddings for model {model_id}; run: aesthezy reindex --reembed"
+                    )
+        return res
+    finally:
+        conn.close()
+
+
+def _worker_reembed(db_path: Path) -> dict[str, Any]:
+    conn = db.connect(db_path)
+    try:
+        res = index.reembed(conn)
         conn.commit()
         return res
     finally:
         conn.close()
+
+
+def _worker_ping_embedding(provider: str, api_key: str) -> dict[str, Any]:
+    cfg = {
+        "provider": provider,
+        "api_key": api_key,
+        "base_url": config.EMBEDDING_REMOTE_BASE_URL,
+        "model": config.EMBEDDING_REMOTE_MODEL,
+        "dim": config.EMBEDDING_REMOTE_DIM,
+        "timeout_s": 60.0,
+        "offline": False,
+    }
+    embedder = build_embedder(cfg)
+    vec = embedder.encode_query(["ping"])[0] if hasattr(embedder, "encode_query") else embedder.encode(["ping"])[0]
+    return {"model": embedder.model_id, "dim": int(len(vec))}
 
 
 def _worker_undo(db_path: Path) -> dict[str, Any]:
@@ -482,6 +543,24 @@ class MainScreen(Screen):
                             yield Label("Streaming (SSE)", classes="switch_label")
                             yield Label("Max output tokens", classes="field_label")
                             yield Input(id="set_max_output_tokens", value="16384")
+                        yield Static("Embedding model", classes="section_heading")
+                        yield Static(
+                            "Local: blink-multilingual (offline, không cần key) · API: cohere/embed-v4.0 qua Pollinations (chỉ cần API key).",
+                            classes="hint",
+                        )
+                        yield Label("Chọn embedding model", classes="field_label")
+                        yield Select(
+                            [
+                                ("Local — blink-multilingual (offline)", "local"),
+                                ("API — cohere/embed-v4.0 (Pollinations)", "remote"),
+                            ],
+                            value="local",
+                            id="set_embedding_provider",
+                            allow_blank=False,
+                        )
+                        yield Label("API key cho embedding API (để trống để giữ key hiện tại)", classes="field_label")
+                        yield Input(password=True, id="set_embedding_api_key", placeholder="sk-...")
+                        yield Static("", id="set_embedding_info", classes="hint")
                         yield Static("Decision model — Respan Span-01 Lite (Pollinations)", classes="section_heading")
                         yield Static(
                             "Model cố định: respan/span-01-lite · Base URL: https://gen.pollinations.ai/v1 · chỉ cần API key.",
@@ -493,13 +572,14 @@ class MainScreen(Screen):
                         yield Label("Pollinations API key (để trống để giữ key hiện tại)", classes="field_label")
                         yield Input(password=True, id="set_decision_api_key", placeholder="sk-...")
                         yield Static("", id="set_decision_info", classes="hint")
-                        with Horizontal(classes="button_row"):
-                            yield Button("Lưu cài đặt", id="set_save", variant="primary")
-                            yield Button("Kiểm tra LLM", id="set_test", variant="default")
-                            yield Button("Chạy doctor", id="set_doctor", variant="default")
-                            yield Button("Rebuild index", id="set_reindex", variant="default")
-                        yield Static("", id="set_status")
                         yield Markdown("", id="set_doctor_out")
+                    yield Static("", id="set_status")
+                    with Horizontal(classes="button_row"):
+                        yield Button("Lưu cài đặt", id="set_save", variant="primary")
+                        yield Button("Kiểm tra LLM", id="set_test", variant="default")
+                        yield Button("Kiểm tra embedding", id="set_test_embedding", variant="default")
+                        yield Button("Chạy doctor", id="set_doctor", variant="default")
+                        yield Button("Rebuild index", id="set_reindex", variant="default")
             yield Footer()
 
     def on_mount(self) -> None:
@@ -678,6 +758,13 @@ class MainScreen(Screen):
         self.query_one("#set_preflight", Switch).value = bool(config.get_setting(self.conn, "llm.preflight", True))
         self.query_one("#set_stream", Switch).value = bool(cfg.get("stream", True))
         self.query_one("#set_max_output_tokens", Input).value = str(cfg.get("max_output_tokens", 16384))
+        emb = config.resolve_embedding_config(self.conn, offline=self.offline)
+        self.query_one("#set_embedding_provider", Select).value = str(emb.get("provider") or "local")
+        self.query_one("#set_embedding_api_key", Input).value = ""
+        self.query_one("#set_embedding_info", Static).update(
+            f"[#9aa7b4]Đang dùng:[/] [#e6edf3]{escape(str(emb.get('model') or ''))}[/]  "
+            f"[#9aa7b4]· API key:[/] [#e6edf3]{'đã đặt' if emb.get('api_key') else 'chưa đặt'}[/]"
+        )
         dec = _load_decision_config()
         dec_enabled = str(dec.get("enabled", "auto")).strip().lower() not in {"0", "false", "no", "off", "disabled"}
         self.query_one("#set_decision_enabled", Switch).value = dec_enabled
@@ -733,9 +820,11 @@ class MainScreen(Screen):
         elif bid == "mem_forget_query_btn":
             self._confirm_forget_query()
         elif bid == "set_save":
-            self._save_settings()
+            await self._save_settings()
         elif bid == "set_test":
             await self._test_llm()
+        elif bid == "set_test_embedding":
+            await self._test_embedding()
         elif bid == "set_doctor":
             await self._run_doctor()
         elif bid == "set_reindex":
@@ -1016,7 +1105,7 @@ class MainScreen(Screen):
         lines.append("```")
         return "\n".join(lines)
 
-    def _save_settings(self) -> None:
+    async def _save_settings(self) -> None:
         if self.conn is None:
             return
         base = self.query_one("#set_base_url", Input).value.strip()
@@ -1024,8 +1113,15 @@ class MainScreen(Screen):
         key = self.query_one("#set_api_key", Input).value.strip()
         decision_enabled = bool(self.query_one("#set_decision_enabled", Switch).value)
         decision_key = self.query_one("#set_decision_api_key", Input).value.strip()
+        embedding_provider = str(self.query_one("#set_embedding_provider", Select).value or "local")
+        embedding_key = self.query_one("#set_embedding_api_key", Input).value.strip()
         if not base or not model:
             self._set_status("#set_status", "Cần nhập Base URL và Model.", "#f0c674")
+            return
+        old_emb = config.resolve_embedding_config(self.conn, offline=self.offline)
+        old_provider = str(old_emb.get("provider") or "local")
+        if embedding_provider == "remote" and not embedding_key and not old_emb.get("api_key"):
+            self._set_status("#set_status", "Cần nhập API key cho embedding API.", "#f0c674")
             return
         try:
             max_output_tokens = int(self.query_one("#set_max_output_tokens", Input).value.strip())
@@ -1038,15 +1134,64 @@ class MainScreen(Screen):
         try:
             _save_llm_config(base, model, key)
             _save_decision_config(decision_enabled, decision_key)
+            _save_embedding_config(embedding_provider, embedding_key)
             with self.conn:
                 config.set_setting(self.conn, "llm.preflight", bool(self.query_one("#set_preflight", Switch).value))
                 config.set_setting(self.conn, "llm.stream", bool(self.query_one("#set_stream", Switch).value))
                 config.set_setting(self.conn, "llm.max_output_tokens", max_output_tokens)
+                config.set_setting(self.conn, "embedding.provider", embedding_provider)
             self._load_settings()
             self._refresh_all()
-            self._set_status("#set_status", "Đã lưu cài đặt.", "#3fb950")
+            if embedding_provider != old_provider:
+                self._busy = True
+                try:
+                    res = await asyncio.to_thread(_worker_reembed, self.db_path)
+                    self._set_status(
+                        "#set_status",
+                        f"Đã lưu và tạo embedding ({res.get('model')}): "
+                        f"{res.get('facts', 0)} facts, {res.get('summaries', 0)} summaries.",
+                        "#3fb950",
+                    )
+                except Exception as exc:
+                    self._set_status(
+                        "#set_status",
+                        f"Đã lưu nhưng lỗi tạo embedding: {exc}. Bấm Rebuild index để thử lại.",
+                        "#f85149",
+                    )
+                finally:
+                    self._busy = False
+            else:
+                self._set_status("#set_status", "Đã lưu cài đặt.", "#3fb950")
         except Exception as exc:
             self._set_status("#set_status", f"Lỗi lưu: {exc}", "#f85149")
+
+    async def _test_embedding(self) -> None:
+        if self._busy:
+            return
+        provider = str(self.query_one("#set_embedding_provider", Select).value or "local")
+        key = self.query_one("#set_embedding_api_key", Input).value.strip()
+        if provider == "remote" and not key:
+            resolved = config.resolve_embedding_config(self.conn, offline=self.offline)
+            key = str(resolved.get("api_key") or "")
+            if not key:
+                self._set_status("#set_status", "Cần nhập API key cho embedding API.", "#f0c674")
+                return
+        self._busy = True
+        button = self.query_one("#set_test_embedding", Button)
+        button.disabled = True
+        self._set_status("#set_status", "Đang kiểm tra embedding…", "#58a6ff")
+        try:
+            res = await asyncio.to_thread(_worker_ping_embedding, provider, key)
+            self._set_status(
+                "#set_status",
+                f"Embedding OK — {res.get('model')} ({res.get('dim')} chiều).",
+                "#3fb950",
+            )
+        except Exception as exc:
+            self._set_status("#set_status", f"Lỗi embedding: {exc}", "#f85149")
+        finally:
+            self._busy = False
+            button.disabled = False
 
     async def _test_llm(self) -> None:
         if self._busy:

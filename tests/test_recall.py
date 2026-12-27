@@ -313,3 +313,309 @@ def test_recall_time_hint_filters(conn, fake_embedder, fake_llm):
     texts = " ".join(it["text"] for it in res["items"])
     assert "2026-03-15" in texts
     assert "2026-07-20" not in texts
+
+
+def test_parse_time_hint_relative_to_question_date():
+    from aesthezy.db import parse_ts
+    from aesthezy.recall import parse_time_hint
+
+    now = parse_ts("2023/05/20 (Sat) 02:21")
+    start, end = parse_time_hint("two weeks ago", now=now)
+    assert start <= parse_ts("2023-05-06") < end
+    start, end = parse_time_hint("in the past two weeks", now=now)
+    assert start == now - 14 * 86400
+    from aesthezy import db
+    assert end == db.day_end(now)
+    start, end = parse_time_hint("last Saturday", now=now)
+    assert start == parse_ts("2023-05-13")
+    assert end == start + 86400
+
+
+def _retain_one(conn, fake_embedder, fake_llm, text, *, category="personal", ts="2026-01-01"):
+    fake_llm.override = {
+        "summary": text,
+        "category": category,
+        "facts": [
+            {
+                "text": text,
+                "subject": "user",
+                "predicate": "states",
+                "object": text[:40],
+                "network": "world",
+                "confidence": 0.9,
+            }
+        ],
+        "entities": [],
+    }
+    r = _retain(conn, [{"text": text, "ts": ts}], fake_embedder, fake_llm)
+    return r["fact_ids"][0]
+
+
+def test_recall_reject_all_abstains_even_with_reranker(conn, fake_embedder, fake_llm, fake_reranker, monkeypatch):
+    _retain_one(conn, fake_embedder, fake_llm, "The user prefers dark mode.", category="preferences")
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "format": "typesafe",
+            "decisions": {
+                f"{it['type']}:{it['id']}": {"relevant": False, "confidence": 0.02, "reason": "not relevant"}
+                for it in candidates
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(
+        conn,
+        "How many Italian restaurants have I been to?",
+        embedder=fake_embedder,
+        reranker=fake_reranker,
+        decision_client=object(),
+    )
+    assert res["abstain"] is True
+    assert res["reason"] == "decision model rejected all candidates"
+    assert res["items"] == []
+
+
+def test_recall_preference_reject_all_abstains_without_rerank_union(conn, fake_embedder, fake_llm, fake_reranker, monkeypatch):
+    _retain_one(conn, fake_embedder, fake_llm, "The user owns a portable power bank.")
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "format": "typesafe",
+            "decisions": {
+                f"{it['type']}:{it['id']}": {"relevant": False, "confidence": 0.02, "reason": "below preference floor"}
+                for it in candidates
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(
+        conn,
+        "Any tips for better battery life?",
+        embedder=fake_embedder,
+        reranker=fake_reranker,
+        decision_client=object(),
+    )
+    assert res["abstain"] is True
+    assert res["items"] == []
+
+
+def test_recall_preference_skips_rerank_and_accepts_personal_context(conn, fake_embedder, fake_llm, monkeypatch):
+    fid = _retain_one(conn, fake_embedder, fake_llm, "The user owns a portable power bank.")
+
+    class BoomReranker:
+        def score(self, query, docs):
+            raise AssertionError("reranker should not be used for preference queries")
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "format": "typesafe",
+            "decisions": {
+                f"fact:{fid}": {"relevant": True, "confidence": 0.094, "reason": "personal context"},
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(
+        conn,
+        "Any tips for better battery life?",
+        embedder=fake_embedder,
+        reranker=BoomReranker(),
+        decision_client=object(),
+    )
+    assert res["abstain"] is False
+    assert any("portable power bank" in it["text"] for it in res["items"])
+    assert all("rerank_score" not in it for it in res["items"])
+
+
+def test_recall_respects_min_confidence(conn, fake_embedder, fake_llm, monkeypatch):
+    fid = _retain_one(conn, fake_embedder, fake_llm, "The user owns a portable power bank.")
+    config.set_setting(conn, "decision.min_confidence", 0.2)
+    conn.commit()
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "format": "typesafe",
+            "decisions": {
+                f"fact:{fid}": {"relevant": True, "confidence": 0.094, "reason": "personal context"},
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(
+        conn,
+        "Any tips for better battery life?",
+        embedder=fake_embedder,
+        reranker=None,
+        decision_client=object(),
+    )
+    assert res["abstain"] is True
+    assert res["items"] == []
+
+
+def test_recall_temporal_supporting_anchor_policy(conn, fake_embedder, fake_llm, monkeypatch):
+    a = _retain_one(conn, fake_embedder, fake_llm, "The user has been bird watching for about three months.")
+    b = _retain_one(conn, fake_embedder, fake_llm, "The user attended a bird watching workshop a month ago.")
+    c = _retain_one(conn, fake_embedder, fake_llm, "The user is thinking of getting a new cow.")
+
+    class ScoreReranker:
+        def score(self, query, docs):
+            out = []
+            for d in docs:
+                if "workshop" in d:
+                    out.append(0.6)
+                elif "cow" in d:
+                    out.append(0.01)
+                else:
+                    out.append(0.5)
+            return out
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "format": "typesafe",
+            "decisions": {
+                f"fact:{a}": {"relevant": True, "confidence": 0.9, "reason": "primary anchor"},
+                f"fact:{b}": {"relevant": False, "confidence": 0.12, "reason": "supporting anchor"},
+                f"fact:{c}": {"relevant": False, "confidence": 0.12, "reason": "near miss"},
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(
+        conn,
+        "How long had I been bird watching when I attended the workshop?",
+        embedder=fake_embedder,
+        reranker=ScoreReranker(),
+        decision_client=object(),
+    )
+    assert res["abstain"] is False
+    texts = " ".join(it["text"] for it in res["items"])
+    assert "three months" in texts
+    assert "workshop" in texts
+    assert "cow" not in texts
+    assert f"fact:{b}" in res["decision"]["supporting_ids"]
+    assert f"fact:{a}" in res["decision"]["primary_ids"]
+
+
+def test_recall_temporal_no_primary_keeps_no_supporting(conn, fake_embedder, fake_llm, monkeypatch):
+    a = _retain_one(conn, fake_embedder, fake_llm, "The user has been bird watching for about three months.")
+    b = _retain_one(conn, fake_embedder, fake_llm, "The user attended a bird watching workshop a month ago.")
+
+    class ScoreReranker:
+        def score(self, query, docs):
+            return [0.6 for _ in docs]
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "format": "typesafe",
+            "decisions": {
+                f"fact:{a}": {"relevant": False, "confidence": 0.12, "reason": "below primary"},
+                f"fact:{b}": {"relevant": False, "confidence": 0.12, "reason": "below primary"},
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(
+        conn,
+        "How long had I been bird watching when I attended the workshop?",
+        embedder=fake_embedder,
+        reranker=ScoreReranker(),
+        decision_client=object(),
+    )
+    assert res["abstain"] is True
+    assert res["items"] == []
+
+
+def test_recall_evidence_cap(conn, fake_embedder, fake_llm, monkeypatch):
+    ids = [
+        _retain_one(conn, fake_embedder, fake_llm, f"The user likes item number {i} for travel.")
+        for i in range(4)
+    ]
+    config.set_setting(conn, "recall.max_evidence", 2)
+    conn.commit()
+
+    def fake_decide(conn, query, candidates, **kwargs):
+        return {
+            "used": True,
+            "model": "small-judge",
+            "format": "typesafe",
+            "decisions": {
+                f"fact:{fid}": {"relevant": True, "confidence": 0.9, "reason": "relevant"} for fid in ids
+            },
+        }
+
+    monkeypatch.setattr("aesthezy.recall.decide.decide_candidates", fake_decide)
+    res = recall(
+        conn,
+        "What should I pack for travel?",
+        embedder=fake_embedder,
+        reranker=None,
+        decision_client=object(),
+    )
+    assert res["abstain"] is False
+    assert len(res["items"]) <= 2
+
+
+def test_recall_as_of_uses_mentioned_at_for_facts(conn, fake_embedder, fake_llm):
+    from aesthezy.db import parse_ts
+
+    fid = _retain_one(conn, fake_embedder, fake_llm, "The user owns a portable power bank.", ts="2026-01-01")
+    conn.execute(
+        "UPDATE facts SET valid_from=?, mentioned_at=? WHERE id=?",
+        (parse_ts("2026-01-01"), parse_ts("2026-06-01"), fid),
+    )
+    conn.commit()
+    res = _recall(conn, "portable power bank", fake_embedder, as_of=parse_ts("2026-03-01"))
+    assert all(not (it["type"] == "fact" and it["id"] == fid) for it in res["items"])
+
+
+def test_recall_as_of_does_not_exclude_summary_by_session_end(conn, fake_embedder, fake_llm):
+    from aesthezy.db import parse_ts
+
+    fake_llm.override = {
+        "summary": "The user owns a portable power bank.",
+        "category": "personal",
+        "facts": [
+            {
+                "text": "The user owns a portable power bank.",
+                "subject": "user",
+                "predicate": "owns",
+                "object": "portable power bank",
+                "network": "world",
+                "confidence": 0.9,
+            }
+        ],
+        "entities": [],
+    }
+    _retain(conn, [{"text": "I own a portable power bank.", "ts": "2026-01-01"}], fake_embedder, fake_llm)
+    sid = conn.execute("SELECT id FROM summaries ORDER BY id DESC LIMIT 1").fetchone()[0]
+    conn.execute(
+        "UPDATE summaries SET valid_from=?, valid_to=? WHERE id=?",
+        (parse_ts("2026-01-01"), parse_ts("2026-01-02"), sid),
+    )
+    conn.commit()
+    res = _recall(conn, "portable power bank", fake_embedder, as_of=parse_ts("2026-03-01"))
+    assert any(it["type"] == "summary" and it["id"] == sid for it in res["items"])
+
+
+def test_guess_category_stems_and_project_work_priority():
+    from aesthezy.recall import guess_category
+
+    cats = ["coding", "preferences", "project_context", "personal", "work", "learning", "other"]
+    assert guess_category("Any advice on my project roadmap?", cats) == "project_context"
+    assert guess_category("Any tips for my work meeting?", cats) == "work"
+    assert guess_category("I love my project", cats) == "project_context"
+    assert guess_category("What do I prefer?", cats) == "preferences"
+    assert guess_category("I prefer dark mode", cats) == "preferences"

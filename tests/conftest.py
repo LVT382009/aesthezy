@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from aesthezy import config, db
+from aesthezy import config, db, models
 
 
 class FakeEmbedder:
@@ -64,7 +65,7 @@ class FakeLLM:
             raise LLMError("mock LLM ping failure")
         return {"ok": True}
 
-    def chat_json(self, system: str, user: str) -> dict[str, Any]:
+    def chat_json(self, system: str, user: str, **kwargs: Any) -> dict[str, Any]:
         self.calls.append((system, user))
         if self.fail:
             from aesthezy.llm import LLMError
@@ -77,6 +78,15 @@ class FakeLLM:
         for ln in lines:
             m = re.match(r"^\[\d+\]\s+\w+\s+\([^)]*\):\s*(.*)$", ln)
             texts.append(m.group(1) if m else ln)
+        if not texts:
+            for ln in user.splitlines():
+                m = re.match(r"^-\s+id=.*?\|\s*text=(.*)$", ln)
+                if m:
+                    texts.append(m.group(1))
+                    continue
+                m = re.match(r"^-\s+\S+:\s*(.*)$", ln)
+                if m:
+                    texts.append(m.group(1))
         joined = " ".join(texts)
         low = joined.lower()
         if any(k in low for k in ("python", "bug", "error", "code", "api", "function", "repo")):
@@ -203,6 +213,28 @@ class MockOpenAIServer:
     def close(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_aesthezy_env(tmp_path, monkeypatch):
+    model_envs = {
+        "blink": "AESTHEZY_BLINK_DIR",
+        "mmarco": "AESTHEZY_RERANKER_DIR",
+        "gte": "AESTHEZY_GTE_DIR",
+        "granite": "AESTHEZY_GRANITE_DIR",
+    }
+    # Capture real model locations before redirecting AESTHEZY_HOME.
+    real_dirs = {name: str(models.model_dir(name)) for name in model_envs}
+    for key in list(os.environ):
+        if key.startswith("AESTHEZY_") and key not in set(model_envs.values()):
+            monkeypatch.delenv(key, raising=False)
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("AESTHEZY_HOME", str(home))
+    for name, env in model_envs.items():
+        if not os.environ.get(env) and os.path.isdir(real_dirs[name]):
+            monkeypatch.setenv(env, real_dirs[name])
+    yield
 
 
 @pytest.fixture

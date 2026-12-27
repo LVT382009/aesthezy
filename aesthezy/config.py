@@ -9,6 +9,9 @@ from typing import Any
 
 DECISION_BASE_URL = "https://gen.pollinations.ai/v1"
 DECISION_MODEL = "respan/span-01-lite"
+EMBEDDING_REMOTE_BASE_URL = "https://gen.pollinations.ai/v1"
+EMBEDDING_REMOTE_MODEL = "cohere/embed-v4.0"
+EMBEDDING_REMOTE_DIM = 256
 
 DEFAULT_CATEGORIES = [
     "coding",
@@ -24,10 +27,13 @@ DEFAULTS: dict[str, Any] = {
     "schema_version": "4",
     "timezone": "UTC",
     "vector.backend": "sqlite-vec",
+    "embedding.provider": "",
     "embedding.fast.model": "minishlab/blink-multilingual-64M-int8",
     "embedding.fast.dim": 256,
     "embedding.deep.model": "ibm-granite/granite-embedding-97m-multilingual-r2",
     "embedding.deep.dim": 384,
+    "embedding.remote.api_key": "",
+    "embedding.remote.timeout_s": 60,
     "deep_tier.enabled": False,
     "reranker.model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
     "reranker.enabled": True,
@@ -51,6 +57,7 @@ DEFAULTS: dict[str, Any] = {
     "recall.decay_lambda": 0.0,
     "recall.rerank_pool": 20,
     "recall.rerank_keep": 5,
+    "recall.max_evidence": 0,
     "abstention.tau_dense": 0.31,
     "abstention.tau_rerank": 0.53,
     "decision.enabled": "auto",
@@ -59,7 +66,11 @@ DEFAULTS: dict[str, Any] = {
     "decision.max_candidates": 8,
     "decision.min_confidence": 0.0,
     "decision.format": "auto",
-    "decision.noul_threshold": 0.5,
+    "decision.noul_threshold": 0.65,
+    "decision.temporal_threshold": 0.65,
+    "decision.preference_threshold": 0.05,
+    "decision.supporting_floor": 0.05,
+    "decision.supporting_rerank_floor": 0.25,
     "dedup.max_distance": 0.15,
     "retain.existing_max_facts": 30,
     "retain.existing_max_summaries": 5,
@@ -240,6 +251,65 @@ def resolve_llm_config(conn, offline: bool | None = None) -> dict[str, Any]:
     }
 
 
+def resolve_embedding_config(conn=None, offline: bool | None = None) -> dict[str, Any]:
+    """Resolve embedding provider: local blink or hosted Cohere Embed v4 (API key only)."""
+    offline = is_offline() if offline is None else offline
+    file_cfg = load_file_config()
+    file_emb = file_cfg.get("embedding") if isinstance(file_cfg.get("embedding"), dict) else {}
+
+    provider = (
+        os.environ.get("AESTHEZY_EMBEDDING_PROVIDER")
+        or (get_setting(conn, "embedding.provider", "") if conn is not None else "")
+        or file_emb.get("provider", "")
+        or "local"
+    )
+    provider = str(provider).strip().lower()
+    if provider in {"api", "remote", "hosted", "pollinations", "cohere"}:
+        provider = "remote"
+    if provider not in {"local", "remote"}:
+        provider = "local"
+
+    api_key = (
+        os.environ.get("AESTHEZY_EMBEDDING_API_KEY")
+        or file_emb.get("api_key", "")
+        or (get_setting(conn, "embedding.remote.api_key", "") if conn is not None else "")
+        or ""
+    )
+    api_key = "".join(ch for ch in str(api_key) if ch.isprintable()).strip()
+    timeout_s = float(
+        (get_setting(conn, "embedding.remote.timeout_s", 60) if conn is not None else 60)
+        or 60
+    )
+    if provider == "remote":
+        model = EMBEDDING_REMOTE_MODEL
+        dim = EMBEDDING_REMOTE_DIM
+        base_url = EMBEDDING_REMOTE_BASE_URL
+        configured = bool(api_key)
+        enabled = bool(configured and not offline)
+    else:
+        model = str(
+            (get_setting(conn, "embedding.fast.model", "minishlab/blink-multilingual-64M-int8") if conn is not None else "")
+            or "minishlab/blink-multilingual-64M-int8"
+        )
+        dim = int(
+            (get_setting(conn, "embedding.fast.dim", 256) if conn is not None else 256) or 256
+        )
+        base_url = ""
+        configured = True
+        enabled = True
+    return {
+        "provider": provider,
+        "model": model,
+        "dim": dim,
+        "base_url": base_url,
+        "api_key": api_key,
+        "configured": configured,
+        "enabled": enabled,
+        "offline": offline,
+        "timeout_s": timeout_s,
+    }
+
+
 def resolve_decision_config(conn, offline: bool | None = None) -> dict[str, Any]:
     """Resolve the fixed Pollinations Respan decision model config (only the API key is configurable)."""
     offline = is_offline() if offline is None else offline
@@ -277,7 +347,11 @@ def resolve_decision_config(conn, offline: bool | None = None) -> dict[str, Any]
         "max_candidates": int(get_setting(conn, "decision.max_candidates", 8)),
         "min_confidence": float(get_setting(conn, "decision.min_confidence", 0.0)),
         "format": str(get_setting(conn, "decision.format", "auto") or "auto").strip().lower(),
-        "noul_threshold": float(get_setting(conn, "decision.noul_threshold", 0.5)),
+        "noul_threshold": float(get_setting(conn, "decision.noul_threshold", 0.65)),
+        "temporal_threshold": float(get_setting(conn, "decision.temporal_threshold", 0.65)),
+        "preference_threshold": float(get_setting(conn, "decision.preference_threshold", 0.05)),
+        "supporting_floor": float(get_setting(conn, "decision.supporting_floor", 0.05)),
+        "supporting_rerank_floor": float(get_setting(conn, "decision.supporting_rerank_floor", 0.25)),
     }
 
 

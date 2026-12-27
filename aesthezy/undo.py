@@ -239,7 +239,7 @@ def undo_last(
                     ),
                 )
                 if embedder is None:
-                    embedder = get_embedder()
+                    embedder = get_embedder(conn)
                 vec = embedder.encode([text])[0]
                 index.store_embedding(conn, "fact", fid, embedder.model_id, vec, now)
                 index.upsert_fact(conn, fid, bank_id, vec)

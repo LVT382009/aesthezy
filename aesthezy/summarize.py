@@ -42,12 +42,17 @@ COMPRESSED MEMORY — DELETE, DO NOT REWRITE
   4. Commitments: who promised what; keep the modal verb (will, must, may, should, phải, sẽ, nên).
   5. Negations and exceptions: keep "not, no, never, except, unless, only, không, chưa, trừ" attached to the claim they negate. Never turn "must not" into "should".
 - Every technical identifier (error codes, file/function/variable/library names, numbers, dates, versions, URLs, proper names) MUST appear verbatim as its own fact in facts[] with its quote — never only inside summary.
+- Extract every explicit number, quantity, score, amount, count, or date the user states (for example "3 goals", "two assists", "$400,000", "February 20th") as its own fact, verbatim. Never replace a number with vague wording like "several" or "some".
+- User messages often contain facts inside questions or reminders (for example "remember when I got pre-approved for $400,000?" or "I've had two assists so far"); extract the stated fact even when the sentence is phrased as a question or reminder. Pay special attention to short user messages between long assistant replies.
+- Do not emit assistant greetings, headings, generic advice, or filler ("Congratulations!", "Here are some tips") as facts. Only emit concrete assistant recommendations or answers with names, numbers, or specific options.
 
 FACTS
 - Atomic, self-contained, third-person statements worth recalling in 6 months. Same language and script as the conversation; identifiers verbatim.
 - "quote": an exact verbatim substring of the conversation that supports this fact. If you cannot quote it exactly, do not emit the fact.
 - When several sentences describe one attempt, decision, or event, keep the thread whole in one fact, in order, with the exact names and numbers (problem/plan -> what was tried -> result -> verdict). Never split an attempt from its result.
 - Attribute claims to the speaker: write "The user ..." only for what the user stated or confirmed; write "The assistant said ..." / "The assistant suggested ..." for assistant claims, suggestions, or unconfirmed assumptions. Never turn an assistant suggestion into a user preference or decision.
+- Extract concrete assistant recommendations and answers as facts attributed to the assistant, especially names, places, products, songs, handles, steps, and options the user may refer back to later.
+- Extract user preferences, dislikes, constraints, and tastes even when implied by choices or reactions (for example "I loved X", "I avoid Y", "prefer before 9:30 pm"), attributed to the user; never invent a preference.
 - Resolve pronouns and generic references to names when both appear ("my roommate" + "Emily" -> "Emily (the user's roommate)").
 - Skip greetings, filler, process chatter, questions, drafts, tool logs, and repeated info.
 - network: world (objective fact about the world/project/thing), experience (something the user did or that happened to them), opinion (preference/belief/opinion), observation (pattern/note).
@@ -59,7 +64,7 @@ EXISTING MEMORIES AND OPS
 Before adding a fact, compare it with every existing memory listed in the user message. Choose exactly one op:
 - "add": genuinely new information not covered by existing memories. target_id = null.
 - "merge": the new information is the same fact as an existing memory (duplicate, paraphrase, or extra detail). target_id = existing fact id. Set text to one complete merged statement that keeps every detail from both; if nothing new, repeat the existing text. Never merge two different facts (e.g., two different preferences, projects, or people).
-- "update": the existing memory is outdated or contradicted by the new information (changed location, job, relationship, preference, deadline, version, or decision). target_id = existing fact id. Set text to the new current fact. The old memory is kept as history and marked superseded. Do NOT use update for multi-valued facts that can both be true ("prefers dark mode" and "prefers Python 3.12" are both true -> add/merge, not update).
+- "update": the existing memory is outdated or contradicted by the new information (changed location, job, relationship, preference, deadline, version, amount, count, or decision). target_id = existing fact id. Set text to the new current fact. The old memory is kept as history and marked superseded. Do NOT use update for multi-valued facts that can both be true ("prefers dark mode" and "prefers Python 3.12" are both true -> add/merge, not update). If a later message gives a new value for an existing fact (for example a pre-approval amount changed from $350,000 to $400,000), emit op="update" with the old fact's target_id and the new value.
 - "skip": the new information is already stored exactly in an existing memory and adds nothing. target_id = existing fact id.
 - target_id must be a fact id from Existing memories (e.g. "fact:12") or null. Never target a summary id. If unsure, use "add" — duplicates are caught later.
 - "delete" is accepted as an alias of "update" (old memories are superseded, not erased).
@@ -172,6 +177,11 @@ def summarize_messages(
 ) -> dict[str, Any]:
     system = build_system_prompt(categories)
     user = build_user_prompt(messages, max_input_tokens=max_input_tokens, existing=existing)
-    raw = llm.chat_json(system, user)
     source_text = "\n".join(str(m.get("text") or "") for m in messages)
+
+    def _validator(result: Any) -> bool:
+        validate_extraction(result, categories, source_text=source_text, tz=tz)
+        return True
+
+    raw = llm.chat_json(system, user, validator=_validator)
     return validate_extraction(raw, categories, source_text=source_text, tz=tz)

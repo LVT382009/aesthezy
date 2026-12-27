@@ -7,25 +7,56 @@ import json
 import re
 import sqlite3
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import config, db, decide, index, trust
 from .embed import get_embedder, get_reranker
-from .packet import build_packet, make_citation
-from .util import estimate_tokens
+from .packet import PACKET_HEADER, build_packet, item_token_cost, make_citation
+from .util import estimate_tokens, truncate_to_tokens
 
 _NEG_RE = re.compile(
     r"(?i)\b(not|no|never|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|except|without|không|chưa|đừng|chẳng|trừ)\b"
 )
 
+_BROAD_QUERY_RE = re.compile(
+    r"(?i)\b(how many|how much|how long|how often|how old|what time|when did|order|first|before|after|"
+    r"earliest|latest|total|all|list|between|days? passed|what are the|which two|which three|both|"
+    r"different|various|each|every)\b"
+)
+
+
+def _needs_broad_evidence(query: str) -> bool:
+    return bool(_BROAD_QUERY_RE.search(query or ""))
+
 _CATEGORY_HINTS: dict[str, list[str]] = {
-    "coding": ["code", "bug", "error", "function", "python", "javascript", "api", "repo", "git", "compile", "test", "debug", "lỗi", "hàm", "lập trình"],
-    "preferences": ["prefer", "favorite", "favourite", "like", "love", "hate", "style", "theme", "thích", "ghét", "yêu thích", "sở thích"],
-    "project_context": ["project", "aesthezy", "plan", "roadmap", "milestone", "feature", "dự án", "kế hoạch"],
-    "personal": ["family", "birthday", "health", "friend", "home", "wife", "husband", "gia đình", "sinh nhật", "sức khỏe"],
-    "work": ["job", "meeting", "deadline", "boss", "company", "salary", "công việc", "họp", "công ty"],
-    "learning": ["learn", "study", "course", "book", "read", "học", "khóa học", "sách"],
+    "coding": [
+        "code", "coding", "coded", "bug", "bugs", "error", "errors", "function", "functions",
+        "python", "javascript", "api", "apis", "repo", "repos", "git", "compile", "compiling",
+        "test", "tests", "testing", "debug", "debugging", "lỗi", "hàm", "lập trình",
+    ],
+    "project_context": [
+        "project", "projects", "aesthezy", "plan", "plans", "planning", "roadmap", "roadmaps",
+        "milestone", "milestones", "feature", "features", "dự án", "kế hoạch",
+    ],
+    "work": [
+        "job", "jobs", "meeting", "meetings", "deadline", "deadlines", "boss", "company",
+        "salary", "công việc", "họp", "công ty",
+    ],
+    "personal": [
+        "family", "birthday", "birthdays", "health", "friend", "friends", "home", "wife",
+        "husband", "gia đình", "sinh nhật", "sức khỏe",
+    ],
+    "learning": [
+        "learn", "learning", "study", "studying", "course", "courses", "book", "books",
+        "read", "reading", "học", "khóa học", "sách",
+    ],
+    "preferences": [
+        "prefer", "prefers", "preferred", "preference", "preferences", "favorite", "favourite",
+        "favorites", "favourites", "like", "likes", "liked", "love", "loves", "loved",
+        "hate", "hates", "hated", "style", "styles", "theme", "themes",
+        "thích", "ghét", "yêu thích", "sở thích",
+    ],
 }
 
 _MONTHS = {
@@ -94,21 +125,89 @@ def build_fts_query(query: str) -> str:
     return " OR ".join('"' + t.replace('"', '""') + '"' for t in tokens)
 
 
-def parse_time_hint(query: str, now: int | None = None) -> tuple[int, int] | None:
-    now = now or db.now_ts()
+_WORD_NUMBERS = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "couple": 2,
+    "few": 3,
+    "several": 3,
+}
+_UNIT_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+_WEEKDAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+}
+
+
+def _parse_count(token: str) -> int | None:
+    token = (token or "").strip().lower()
+    if token.isdigit():
+        return int(token)
+    return _WORD_NUMBERS.get(token)
+
+
+def parse_time_hint(query: str, now: int | None = None, tz: Any = None) -> tuple[int, int] | None:
+    if now is None:
+        now = db.now_ts()
     low = (query or "").lower()
-    dt = datetime.fromtimestamp(now, tz=timezone.utc)
-    day_start = int(calendar.timegm(datetime(dt.year, dt.month, dt.day).timetuple()))
+    zone = db._coerce_tz(tz)
+    dt = db._to_local(now, zone)
+    day_start = db.day_start(now, zone)
+    day_end = db.day_end(now, zone)
+
+    def _local(y: int, m: int, d: int) -> int:
+        return int((datetime(y, m, d, tzinfo=zone) - db._EPOCH).total_seconds())
+
+    num_pat = r"(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|couple|few|several)"
+    m = re.search(rf"\b{num_pat}\s+(day|week|month|year)s?\s+ago\b", low)
+    if m:
+        n = _parse_count(m.group(1))
+        unit = _UNIT_DAYS.get(m.group(2), 1)
+        if n is not None:
+            center = now - n * unit * 86400
+            return center - unit * 86400, center + unit * 86400
+    m = re.search(rf"\b(?:past|last|in the past|over the past)\s+{num_pat}\s+(day|week|month|year)s?\b", low)
+    if m:
+        n = _parse_count(m.group(1))
+        unit = _UNIT_DAYS.get(m.group(2), 1)
+        if n is not None:
+            return now - n * unit * 86400, day_end
+    m = re.search(r"\b(?:last|on)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", low)
+    if m:
+        target = _WEEKDAYS[m.group(1)]
+        days_back = (dt.weekday() - target) % 7
+        if days_back == 0:
+            days_back = 7
+        start_dt = datetime(dt.year, dt.month, dt.day, tzinfo=zone) - timedelta(days=days_back)
+        start = int((start_dt - db._EPOCH).total_seconds())
+        return start, db.day_end(start, zone)
     if re.search(r"\b(yesterday|hôm qua)\b", low):
-        return day_start - 86400, day_start
+        return db.day_start(day_start - 1, zone), day_start
     if re.search(r"\b(today|hôm nay)\b", low):
-        return day_start, now + 1
+        return day_start, day_end
     if re.search(r"\b(last week|tuần trước)\b", low):
-        return now - 7 * 86400, now + 1
-    if re.search(r"\b(last month|tháng trước)\b", low):
-        return now - 30 * 86400, now + 1
+        return now - 7 * 86400, day_end
+    if re.search(r"\b(last month|past month|tháng trước)\b", low):
+        return now - 30 * 86400, day_end
     if re.search(r"\b(last year|năm ngoái)\b", low):
-        return int(calendar.timegm(datetime(dt.year - 1, 1, 1).timetuple())), int(calendar.timegm(datetime(dt.year, 1, 1).timetuple()))
+        return _local(dt.year - 1, 1, 1), _local(dt.year, 1, 1)
+    if re.search(r"\b(past year|last 12 months)\b", low):
+        return now - 365 * 86400, day_end
     m = re.search(r"\b(19|20)\d{2}\b", low)
     year = None
     if m:
@@ -124,22 +223,48 @@ def parse_time_hint(query: str, now: int | None = None) -> tuple[int, int] | Non
             month = int(vm.group(1))
     if month is not None:
         y = year or dt.year
-        start = int(calendar.timegm(datetime(y, month, 1).timetuple()))
+        start = _local(y, month, 1)
         if month == 12:
-            end = int(calendar.timegm(datetime(y + 1, 1, 1).timetuple()))
+            end = _local(y + 1, 1, 1)
         else:
-            end = int(calendar.timegm(datetime(y, month + 1, 1).timetuple()))
+            end = _local(y, month + 1, 1)
         return start, end
     if year is not None:
-        return int(calendar.timegm(datetime(year, 1, 1).timetuple())), int(calendar.timegm(datetime(year + 1, 1, 1).timetuple()))
+        return _local(year, 1, 1), _local(year + 1, 1, 1)
     return None
 
 
-def _speaker(conn: sqlite3.Connection, source_ids: list[int]) -> str | None:
-    if not source_ids:
-        return None
-    row = conn.execute("SELECT actor FROM sources WHERE id=?", (source_ids[0],)).fetchone()
-    return row["actor"] if row else None
+def _speaker_from_text(text: str) -> str | None:
+    t = str(text or "").strip()
+    if re.match(r"(?i)^the\s+assistant\b|^assistant\b", t):
+        return "assistant"
+    if re.match(r"(?i)^the\s+user\b|^user\b", t):
+        return "user"
+    return None
+
+
+def _source_actors(conn: sqlite3.Connection, source_ids: list[int]) -> str:
+    actors: list[str] = []
+    for sid in source_ids:
+        row = conn.execute("SELECT actor FROM sources WHERE id=?", (sid,)).fetchone()
+        if row is not None and row["actor"] not in (None, ""):
+            actors.append(str(row["actor"]))
+    if not actors:
+        return "-"
+    unique = set(actors)
+    return actors[0] if len(unique) == 1 else "mixed"
+
+
+def _source_sessions(conn: sqlite3.Connection, source_ids: list[int]) -> str:
+    sessions: list[str] = []
+    for sid in source_ids:
+        row = conn.execute("SELECT session_id FROM sources WHERE id=?", (sid,)).fetchone()
+        if row is not None and row["session_id"] not in (None, ""):
+            sessions.append(str(row["session_id"]))
+    if not sessions:
+        return "-"
+    unique = set(sessions)
+    return sessions[0] if len(unique) == 1 else "multiple"
 
 
 def _row_to_item(conn: sqlite3.Connection, kind: str, row: sqlite3.Row, score: float, **extra: Any) -> dict[str, Any]:
@@ -147,6 +272,19 @@ def _row_to_item(conn: sqlite3.Connection, kind: str, row: sqlite3.Row, score: f
     ts = row["mentioned_at"] if kind == "fact" else row["valid_from"]
     if ts is None:
         ts = row["valid_from"] if kind == "fact" else row["created_at"]
+    speaker = _speaker_from_text(row["text"])
+    if speaker is None and kind == "fact":
+        subject = str(row["subject"] or "").strip().lower()
+        if subject in {"user", "the user"}:
+            speaker = "user"
+        elif subject in {"assistant", "the assistant"}:
+            speaker = "assistant"
+    if speaker is None:
+        speaker = _source_actors(conn, source_ids)
+    if kind == "summary":
+        session_id = row["session_id"] or "-"
+    else:
+        session_id = _source_sessions(conn, source_ids)
     item = {
         "type": kind,
         "id": int(row["id"]),
@@ -155,8 +293,8 @@ def _row_to_item(conn: sqlite3.Connection, kind: str, row: sqlite3.Row, score: f
         "trust": row["trust"],
         "status": row["status"],
         "ts": int(ts) if ts else None,
-        "session_id": row["session_id"] if kind == "summary" else None,
-        "speaker": _speaker(conn, source_ids),
+        "session_id": session_id,
+        "speaker": speaker,
         "score": float(score),
         "pinned": bool(row["pinned"]) if kind == "fact" else False,
         "source_ids": source_ids,
@@ -166,15 +304,25 @@ def _row_to_item(conn: sqlite3.Connection, kind: str, row: sqlite3.Row, score: f
     return item
 
 
-def _decision_meta(info: dict[str, Any] | None, used: bool, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+def _decision_meta(
+    info: dict[str, Any] | None,
+    used: bool,
+    evidence: list[dict[str, Any]],
+    *,
+    primary_ids: list[str] | None = None,
+    supporting_ids: list[str] | None = None,
+) -> dict[str, Any]:
     if not isinstance(info, dict):
         return {"used": False}
     return {
         "used": bool(used),
         "model": info.get("model"),
+        "format": info.get("format"),
         "decisions": info.get("decisions"),
         "error": info.get("error"),
         "kept_ids": [f"{it['type']}:{it['id']}" for it in evidence] if used else [],
+        "primary_ids": list(primary_ids or []) if used else [],
+        "supporting_ids": list(supporting_ids or []) if used else [],
     }
 
 
@@ -186,6 +334,7 @@ def recall(
     k: int = 5,
     category: str | None = None,
     as_of: int | None = None,
+    now: int | None = None,
     include_quarantined: bool = False,
     use_core: bool = True,
     use_rerank: bool = True,
@@ -200,7 +349,12 @@ def recall(
     query = (query or "").strip()
     if not query:
         raise ValueError("query must be non-empty")
-    embedder = embedder or get_embedder()
+    pref = decide.is_preference_query(query)
+    temporal = (not pref) and decide.is_temporal_query(query)
+    comparison = (not pref) and decide.is_comparison_query(query)
+    broad = _needs_broad_evidence(query)
+    embedder = embedder or get_embedder(conn)
+    index.ensure_model(conn, str(embedder.model_id))
     categories = config.get_categories(conn)
     wd = float(config.get_setting(conn, "recall.rrf_dense_weight", 0.8))
     lexical_only = is_unaccented_vietnamese(query)
@@ -212,11 +366,18 @@ def recall(
     cat_boost = float(config.get_setting(conn, "recall.category_boost", 0.05))
     rerank_pool = int(config.get_setting(conn, "recall.rerank_pool", 20))
     rerank_keep = int(config.get_setting(conn, "recall.rerank_keep", 5))
+    if broad:
+        rerank_pool = max(rerank_pool, 30)
+        rerank_keep = max(rerank_keep, 10)
+        k = max(k, 10)
     tau_dense = float(config.get_setting(conn, "abstention.tau_dense", 0.31))
     tau_rerank = float(config.get_setting(conn, "abstention.tau_rerank", 0.53))
     budget = int(token_budget if token_budget is not None else config.get_setting(conn, "recall.token_budget", 6000))
 
-    qvec = embedder.encode([query])[0]
+    if hasattr(embedder, "encode_query"):
+        qvec = embedder.encode_query([query])[0]
+    else:
+        qvec = embedder.encode([query])[0]
     candidates: dict[tuple[str, int], dict[str, Any]] = {}
 
     for rank, (fid, dist) in enumerate(index.search_facts(conn, bank_id, qvec, k=50), 1):
@@ -251,21 +412,29 @@ def recall(
             pass
 
     guessed = guess_category(query, categories)
-    time_range = parse_time_hint(query)
+    time_range = parse_time_hint(query, now=now, tz=config.get_timezone(conn))
 
     def _passes(row: sqlite3.Row, kind: str) -> bool:
         if as_of is not None:
             if row["status"] not in ("active", "superseded"):
                 return False
             vf = row["valid_from"]
-            vt = row["valid_to"]
-            inv = row["invalidated_at"] if kind == "fact" else None
             if vf is not None and vf > as_of:
                 return False
-            if vt is not None and vt <= as_of:
-                return False
-            if inv is not None and inv <= as_of:
-                return False
+            if kind == "fact":
+                mentioned = row["mentioned_at"]
+                if mentioned is not None and mentioned > as_of:
+                    return False
+                vt = row["valid_to"]
+                if vt is not None and vt <= as_of:
+                    return False
+                inv = row["invalidated_at"]
+                if inv is not None and inv <= as_of:
+                    return False
+            else:
+                vt = row["valid_to"]
+                if row["status"] == "superseded" and vt is not None and vt <= as_of:
+                    return False
         else:
             if row["status"] != "active":
                 return False
@@ -373,7 +542,7 @@ def recall(
         reranker = get_reranker()
     reranked = False
     evidence: list[dict[str, Any]]
-    if use_rerank and reranker is not None and kept and not has_negation(query) and not lexical_only:
+    if use_rerank and reranker is not None and kept and not has_negation(query) and not lexical_only and not pref:
         pool = kept[:rerank_pool]
         try:
             scores = reranker.score(normalize_query_for_rerank(query), [p["text"] for p in pool])
@@ -397,6 +566,8 @@ def recall(
         decision_enabled = False
     decision_info: dict[str, Any] | None = None
     decision_used = False
+    decision_primary_ids: list[str] = []
+    decision_supporting_ids: list[str] = []
     if decision_enabled and kept:
         max_candidates = int(decision_cfg.get("max_candidates", 8) or 8)
         decision_pool = pool[:max_candidates] if reranked else kept[:max_candidates]
@@ -411,13 +582,56 @@ def recall(
             )
             decisions = decision_info.get("decisions") if isinstance(decision_info, dict) else None
             if decision_info.get("used") and isinstance(decisions, dict) and decisions:
-                relevant = [
-                    it
-                    for it in decision_pool
-                    if decisions.get(f"{it['type']}:{it['id']}", {}).get("relevant") is True
-                ]
-                evidence = relevant[: max(1, k)]
+                typesafe = decision_info.get("format") == "typesafe"
+                min_conf = decision_cfg.get("min_confidence", 0.0)
+                min_conf = 0.0 if min_conf is None else float(min_conf)
+                supporting_floor = decision_cfg.get("supporting_floor", 0.05)
+                supporting_floor = 0.05 if supporting_floor is None else float(supporting_floor)
+                supporting_rerank_floor = decision_cfg.get("supporting_rerank_floor", 0.25)
+                supporting_rerank_floor = 0.25 if supporting_rerank_floor is None else float(supporting_rerank_floor)
+                pref_threshold = decision_cfg.get("preference_threshold", 0.05)
+                pref_threshold = 0.05 if pref_threshold is None else float(pref_threshold)
+                primary: list[dict[str, Any]] = []
+                for it in decision_pool:
+                    d = decisions.get(f"{it['type']}:{it['id']}", {})
+                    if d.get("relevant") is not True:
+                        continue
+                    conf = d.get("confidence")
+                    if min_conf > 0 and conf is not None and float(conf) < min_conf:
+                        continue
+                    primary.append(it)
+                supporting: list[dict[str, Any]] = []
+                if typesafe and primary and not pref and (temporal or comparison or broad):
+                    primary_keys = {(it["type"], it["id"]) for it in primary}
+                    for it in decision_pool:
+                        if (it["type"], it["id"]) in primary_keys:
+                            continue
+                        d = decisions.get(f"{it['type']}:{it['id']}", {})
+                        conf = d.get("confidence")
+                        if conf is None:
+                            continue
+                        conf = float(conf)
+                        if min_conf > 0 and conf < min_conf:
+                            continue
+                        if conf < supporting_floor:
+                            continue
+                        rs = it.get("rerank_score")
+                        if rs is None or float(rs) < supporting_rerank_floor:
+                            continue
+                        supporting.append(it)
+                    supporting.sort(
+                        key=lambda it: (
+                            float(decisions.get(f"{it['type']}:{it['id']}", {}).get("confidence") or 0.0),
+                            float(it.get("rerank_score") or 0.0),
+                        ),
+                        reverse=True,
+                    )
+                max_evidence_cfg = int(config.get_setting(conn, "recall.max_evidence", 0) or 0)
+                max_evidence = max_evidence_cfg if max_evidence_cfg > 0 else max(k, rerank_keep)
+                evidence = (primary + supporting)[: max(1, max_evidence)]
                 decision_used = True
+                decision_primary_ids = [f"{it['type']}:{it['id']}" for it in primary]
+                decision_supporting_ids = [f"{it['type']}:{it['id']}" for it in supporting]
         except Exception as exc:  # noqa: BLE001
             decision_info = {"used": False, "error": str(exc)[:300]}
 
@@ -450,7 +664,13 @@ def recall(
     if abstain:
         packet = build_packet(query, [], abstain=True, reason=reason, token_budget=budget, categories=categories)
         if decision_info is not None:
-            packet["decision"] = _decision_meta(decision_info, decision_used, evidence)
+            packet["decision"] = _decision_meta(
+                decision_info,
+                decision_used,
+                evidence,
+                primary_ids=decision_primary_ids,
+                supporting_ids=decision_supporting_ids,
+            )
         return packet
 
     core_items: list[dict[str, Any]] = []
@@ -461,7 +681,7 @@ def recall(
             (bank_id, max_core),
         ):
             item = _row_to_item(conn, "fact", row, 1.0, core=True)
-            cost = estimate_tokens(item["text"]) + 20
+            cost = item_token_cost(item)
             if core_items and core_tokens + cost > 500:
                 break
             core_items.append(item)
@@ -469,28 +689,56 @@ def recall(
         core_ids = {it["id"] for it in core_items}
         evidence = [it for it in evidence if not (it["type"] == "fact" and it["id"] in core_ids)]
 
+    budget = max(0, int(budget))
+    header_tokens = estimate_tokens(PACKET_HEADER)
+    used = header_tokens
     packed: list[dict[str, Any]] = []
-    used = 0
     for item in core_items + evidence:
-        cost = estimate_tokens(item["text"]) + 20
-        if packed and used + cost > budget:
-            break
-        packed.append(item)
-        used += cost
-
-    now = db.now_ts()
-    with conn:
-        for item in packed:
-            if item.get("core") or item["type"] != "fact":
-                continue
-            conn.execute(
-                "UPDATE facts SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?",
-                (now, item["id"]),
+        cost = item_token_cost(item)
+        if used + cost <= budget:
+            packed.append(item)
+            used += cost
+            continue
+        if not packed and budget > 0:
+            prefix = "[core] " if item.get("core") else ""
+            remaining = max(
+                0,
+                budget - used - estimate_tokens(prefix + str(item.get("citation") or "")) - 4,
             )
+            marker = "…[truncated]"
+            marker_tokens = estimate_tokens(marker)
+            if remaining <= marker_tokens:
+                new_text = marker
+            else:
+                new_text = truncate_to_tokens(str(item.get("text") or ""), remaining - marker_tokens).rstrip() + marker
+            new_item = dict(item)
+            new_item["text"] = new_text
+            new_item["truncated"] = True
+            packed.append(new_item)
+            used += item_token_cost(new_item)
+
+    access_now = db.now_ts()
+    try:
+        with conn:
+            for item in packed:
+                if item.get("core") or item["type"] != "fact":
+                    continue
+                conn.execute(
+                    "UPDATE facts SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?",
+                    (access_now, item["id"]),
+                )
+    except sqlite3.OperationalError:
+        pass
 
     packet = build_packet(query, packed, abstain=False, token_budget=budget, categories=categories)
     if decision_info is not None:
-        packet["decision"] = _decision_meta(decision_info, decision_used, evidence)
+        packet["decision"] = _decision_meta(
+            decision_info,
+            decision_used,
+            evidence,
+            primary_ids=decision_primary_ids,
+            supporting_ids=decision_supporting_ids,
+        )
     return packet
 
 

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import config, db, models
+from . import config, db, index, models
 from .llm import LLMClient, LLMError
 
 
@@ -63,12 +63,49 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
 
     out["models"] = models.list_models()
     blink = next((m for m in out["models"] if m["name"] == "blink"), None)
-    if not blink or not blink["present"]:
-        out["errors"].append("blink embedding model missing — run: aesthezy models pull blink")
     if not any(m["name"] == "mmarco" and m["present"] for m in out["models"]):
         out["warnings"].append("mmarco reranker missing (optional) — recall works without it")
 
     if conn is not None:
+        emb_cfg = config.resolve_embedding_config(conn, offline=offline)
+        out["embedding"] = {
+            "provider": emb_cfg["provider"],
+            "model": emb_cfg["model"],
+            "dim": emb_cfg["dim"],
+            "base_url": emb_cfg["base_url"],
+            "has_api_key": bool(emb_cfg["api_key"]),
+            "enabled": emb_cfg["enabled"],
+        }
+        if emb_cfg["provider"] == "local":
+            if not blink or not blink["present"]:
+                out["errors"].append("blink embedding model missing — run: aesthezy models pull blink")
+        elif not emb_cfg["api_key"]:
+            out["errors"].append("remote embedding model requires an API key — set it in TUI Settings or AESTHEZY_EMBEDDING_API_KEY")
+        if emb_cfg["provider"] == "remote" and offline:
+            out["warnings"].append("offline mode: remote embedding provider unavailable; switch embedding.provider to local")
+        try:
+            active = index.active_model(conn)
+            vec_model, vec_source = index.vec_index_model(conn)
+            vc = index.counts(conn)
+            vec_total = int(vc.get("vec_facts_fast", 0)) + int(vc.get("vec_summaries_fast", 0))
+            if active and active != emb_cfg["model"]:
+                out["warnings"].append(
+                    f"active embeddings use {active}, current embedding model is {emb_cfg['model']} — run: aesthezy reindex --reembed"
+                )
+            if vec_model and vec_model != emb_cfg["model"]:
+                out["warnings"].append(
+                    f"vector index was built with {vec_model}, current embedding model is {emb_cfg['model']} — run: aesthezy reindex --reembed"
+                )
+            if vec_model and active and vec_model != active:
+                out["warnings"].append(
+                    f"vector index model {vec_model} differs from active embeddings {active} — run: aesthezy reindex --reembed"
+                )
+            if vec_source == "unknown" and vec_total > 0:
+                out["warnings"].append(
+                    "vector index model is unknown (mixed or legacy) — run: aesthezy reindex --reembed"
+                )
+        except Exception:
+            pass
         llm_cfg = config.resolve_llm_config(conn, offline=offline)
         out["llm"] = {
             "configured": llm_cfg["configured"],
@@ -110,6 +147,17 @@ def run_doctor(db_path: str | Path, ping: bool = False, offline: bool | None = N
         }
         conn.close()
     else:
+        emb_cfg = config.resolve_embedding_config(None, offline=offline)
+        out["embedding"] = {
+            "provider": emb_cfg["provider"],
+            "model": emb_cfg["model"],
+            "dim": emb_cfg["dim"],
+            "base_url": emb_cfg["base_url"],
+            "has_api_key": bool(emb_cfg["api_key"]),
+            "enabled": emb_cfg["enabled"],
+        }
+        if emb_cfg["provider"] == "local" and (not blink or not blink["present"]):
+            out["errors"].append("blink embedding model missing — run: aesthezy models pull blink")
         out["llm"] = {"configured": False, "enabled": False, "required_for_retain": True}
 
     out["ok"] = len(out["errors"]) == 0

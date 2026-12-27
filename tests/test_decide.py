@@ -3,7 +3,13 @@ from __future__ import annotations
 import json
 
 from aesthezy import config
-from aesthezy.decide import decide_candidates
+from aesthezy.decide import (
+    SYSTEM_PROMPT,
+    decide_candidates,
+    is_comparison_query,
+    is_preference_query,
+    is_temporal_query,
+)
 from aesthezy.llm import LLMClient
 
 
@@ -135,6 +141,195 @@ def test_decide_candidates_typesafe_noul_format(conn, mock_server):
     assert "state" in payload and "questions" in payload
     assert payload["questions"]["c0"]["type"] == "noul"
     assert "favourite color" in payload["questions"]["c0"]["instructions"]
+
+
+def test_decide_candidates_typesafe_preference_threshold(conn, mock_server):
+    mock_server.responses.append(
+        (
+            200,
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps({"c0": {"type": "noul", "noul": 0.2}})
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    cfg = _cfg(mock_server.base_url)
+    cfg["model"] = "respan/span-01-lite"
+    client = LLMClient(conn, cfg=cfg)
+    out = decide_candidates(
+        conn,
+        "Any tips for better battery life?",
+        [{"type": "fact", "id": 1, "text": "The user owns a portable power bank.", "category": "preferences", "trust": "trusted"}],
+        client=client,
+    )
+    assert out["decisions"]["fact:1"]["relevant"] is True
+
+
+def test_preference_query_detection_and_false_positives():
+    assert is_preference_query("I've been having trouble with the battery life on my phone lately. Any tips?")
+    assert is_preference_query("I was thinking about rearranging the furniture in my bedroom this weekend. Any tips?")
+    assert is_preference_query("Can you recommend a good all-purpose seed mix?")
+    assert is_preference_query("I'm trying to decide whether to buy a NAS device now or wait. What do you think?")
+    assert is_preference_query("Cho tôi gợi ý về cách sắp xếp")
+    assert not is_preference_query("What was the name of the restaurant you recommended?")
+    assert not is_preference_query("Can you remind me which book you suggested?")
+    assert not is_preference_query("How long had I been using the new area rug when I rearranged my living room furniture?")
+    assert not is_preference_query("What did you recommend for dinner?")
+    assert not is_preference_query("When did I rearrange the furniture?")
+
+
+def test_temporal_and_comparison_query_detection():
+    assert is_temporal_query("How long had I been bird watching when I attended the workshop?")
+    assert is_temporal_query("When did I visit the museum?")
+    assert is_comparison_query("Which task did I complete first, fixing the fence or purchasing three cows from Peter?")
+    assert not is_comparison_query("What is my favourite color?")
+
+
+def test_decide_typesafe_preference_threshold_accepts_personal_context(conn, mock_server):
+    mock_server.responses.append(
+        (
+            200,
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "c0": {"type": "noul", "noul": 0.094},
+                                    "c1": {"type": "noul", "noul": 0.039},
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    cfg = _cfg(mock_server.base_url)
+    cfg["model"] = "respan/span-01-lite"
+    client = LLMClient(conn, cfg=cfg)
+    out = decide_candidates(
+        conn,
+        "Any tips for better battery life?",
+        [
+            {"type": "fact", "id": 1, "text": "The user owns a portable power bank.", "category": "personal", "trust": "trusted"},
+            {"type": "fact", "id": 2, "text": "The user likes bird calls.", "category": "personal", "trust": "trusted"},
+        ],
+        client=client,
+    )
+    assert out["decisions"]["fact:1"]["relevant"] is True
+    assert out["decisions"]["fact:2"]["relevant"] is False
+    payload = json.loads(mock_server.requests[-1]["body"]["messages"][0]["content"])
+    instructions = payload["questions"]["c0"]["instructions"]
+    assert "preferences, possessions, plans" in instructions
+    assert "advice/tips/recommendation" in instructions
+
+
+def test_decide_typesafe_preference_threshold_respects_min_confidence(conn, mock_server):
+    mock_server.responses.append(
+        (
+            200,
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps({"c0": {"type": "noul", "noul": 0.094}})
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    cfg = _cfg(mock_server.base_url)
+    cfg["model"] = "respan/span-01-lite"
+    cfg["min_confidence"] = 0.2
+    client = LLMClient(conn, cfg=cfg)
+    out = decide_candidates(
+        conn,
+        "Any tips for better battery life?",
+        [{"type": "fact", "id": 1, "text": "The user owns a portable power bank.", "category": "personal", "trust": "trusted"}],
+        client=client,
+        cfg=cfg,
+    )
+    assert out["decisions"]["fact:1"]["relevant"] is False
+
+
+def test_decide_typesafe_non_preference_threshold_and_temporal_prompt(conn, mock_server):
+    mock_server.responses.append(
+        (
+            200,
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "c0": {"type": "noul", "noul": 0.5},
+                                    "c1": {"type": "noul", "noul": 0.7},
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    cfg = _cfg(mock_server.base_url)
+    cfg["model"] = "respan/span-01-lite"
+    client = LLMClient(conn, cfg=cfg)
+    out = decide_candidates(
+        conn,
+        "How long had I been bird watching when I attended the workshop?",
+        [
+            {"type": "fact", "id": 1, "text": "The user has been bird watching for about three months.", "category": "personal", "trust": "trusted"},
+            {"type": "fact", "id": 2, "text": "The user attended a bird watching workshop a month ago.", "category": "personal", "trust": "trusted"},
+        ],
+        client=client,
+    )
+    assert out["decisions"]["fact:1"]["relevant"] is False
+    assert out["decisions"]["fact:2"]["relevant"] is True
+    payload = json.loads(mock_server.requests[-1]["body"]["messages"][0]["content"])
+    instructions = payload["questions"]["c0"]["instructions"]
+    assert "date, duration, order, or existence" in instructions
+    assert "second event/date anchor" in instructions
+
+
+def test_decide_json_min_confidence_and_preference_prompt(conn, mock_server):
+    mock_server.responses.append(
+        (
+            200,
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {"decisions": [{"id": "fact:1", "relevant": True, "confidence": 0.1, "reason": "weak"}]}
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    cfg = _cfg(mock_server.base_url)
+    cfg["min_confidence"] = 0.2
+    client = LLMClient(conn, cfg=cfg)
+    out = decide_candidates(
+        conn,
+        "Any tips for better battery life?",
+        [{"type": "fact", "id": 1, "text": "The user owns a portable power bank.", "category": "personal", "trust": "trusted"}],
+        client=client,
+        cfg=cfg,
+    )
+    assert out["decisions"]["fact:1"]["relevant"] is False
+    assert "advice/tips/recommendation" in SYSTEM_PROMPT
+    assert "possessions" in SYSTEM_PROMPT
+    assert "second event/date anchor" in SYSTEM_PROMPT
 
 
 def test_resolve_decision_config_falls_back_to_main_llm(conn, monkeypatch):

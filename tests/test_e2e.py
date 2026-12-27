@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -62,6 +63,8 @@ def _run_cli(args, env, cwd):
 def test_cli_end_to_end(tmp_path, mock_server):
     home = tmp_path / "home"
     env = dict(os.environ)
+    root = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
     env.update(
         {
             "AESTHEZY_HOME": str(home),
@@ -70,7 +73,7 @@ def test_cli_end_to_end(tmp_path, mock_server):
             "AESTHEZY_LLM_API_KEY": "k",
             "AESTHEZY_DECISION_ENABLED": "0",
             "AESTHEZY_DISABLE_RERANKER": "1",
-            "AESTHEZY_BLINK_DIR": str(models.model_dir("blink")),
+            "AESTHEZY_BLINK_DIR": str(Path.home() / ".aesthezy" / "models" / "blink"),
             "PYTHONIOENCODING": "utf-8",
         }
     )

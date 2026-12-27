@@ -109,8 +109,13 @@ def _supersede_old_fact(
     old_row = conn.execute("SELECT * FROM facts WHERE id=? AND bank_id=?", (old_id, bank_id)).fetchone()
     if old_row is None or old_row["status"] != "active":
         return False
-    new_row = conn.execute("SELECT valid_from FROM facts WHERE id=?", (new_fact_id,)).fetchone()
-    valid_to = int(new_row["valid_from"]) if new_row and new_row["valid_from"] is not None else now
+    new_row = conn.execute("SELECT valid_from, mentioned_at FROM facts WHERE id=?", (new_fact_id,)).fetchone()
+    if new_row is not None and new_row["valid_from"] is not None:
+        valid_to = int(new_row["valid_from"])
+    elif new_row is not None and new_row["mentioned_at"] is not None:
+        valid_to = int(new_row["mentioned_at"])
+    else:
+        valid_to = now
     conn.execute(
         "UPDATE facts SET status='superseded', valid_to=?, invalidated_at=?, superseded_by=?, pinned=0, updated_at=? WHERE id=?",
         (valid_to, now, new_fact_id, now, old_id),

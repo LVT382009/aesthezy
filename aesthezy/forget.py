@@ -99,7 +99,7 @@ def _collect_targets(
             use_core=False,
             use_rerank=False,
             token_budget=100000,
-            embedder=embedder or get_embedder(),
+            embedder=embedder or get_embedder(conn),
             reranker=None,
             abstain_gate=False,
         )
@@ -109,6 +109,35 @@ def _collect_targets(
             else:
                 summary_ids.add(int(it["id"]))
     return fact_ids, summary_ids
+
+
+def _strip_sources_for(
+    conn: sqlite3.Connection, bank_id: str, session: str | None, source_hash: str | None
+) -> set[int]:
+    ids: set[int] = set()
+    if session:
+        ids.update(
+            int(r["id"])
+            for r in conn.execute("SELECT id FROM sources WHERE bank_id=? AND session_id=?", (bank_id, session))
+        )
+    if source_hash:
+        ids.update(
+            int(r["id"])
+            for r in conn.execute("SELECT id FROM sources WHERE bank_id=? AND content_hash=?", (bank_id, source_hash))
+        )
+    return ids
+
+
+def _trust_from_sources(conn: sqlite3.Connection, remaining: set[int]) -> str | None:
+    if not remaining:
+        return None
+    placeholders = ",".join("?" for _ in remaining)
+    rows = conn.execute(
+        f"SELECT trust FROM sources WHERE id IN ({placeholders})", tuple(sorted(remaining))
+    ).fetchall()
+    if not rows:
+        return None
+    return trust.min_trust([r["trust"] for r in rows])
 
 
 def forget(
@@ -131,7 +160,7 @@ def forget(
 ) -> dict[str, Any]:
     if not any([fact_id is not None, summary_id is not None, entity, query, session, source_hash, before is not None, after is not None]):
         raise ValueError("forget requires a selector: fact_id, summary_id, entity, query, session, source_hash, before, or after")
-    fact_ids, summary_ids = _collect_targets(
+    selected_facts, selected_summaries = _collect_targets(
         conn,
         bank_id,
         fact_id=fact_id,
@@ -144,16 +173,71 @@ def forget(
         after=after,
         embedder=embedder,
     )
-    if not fact_ids and not summary_ids:
-        return {"deleted_facts": 0, "deleted_summaries": 0, "deleted_sources": 0, "clean": True, "verify": None}
+    strip_only = bool(
+        (session or source_hash)
+        and not any(
+            [
+                fact_id is not None,
+                summary_id is not None,
+                entity,
+                query,
+                before is not None,
+                after is not None,
+            ]
+        )
+    )
+    strip_fact_ids: set[int] = set()
+    strip_summary_ids: set[int] = set()
+    fact_ids: set[int] = set(selected_facts)
+    summary_ids: set[int] = set(selected_summaries)
+    strip_sources: set[int] = set()
+    if strip_only:
+        strip_sources = _strip_sources_for(conn, bank_id, session, source_hash)
+        fact_ids = set()
+        for fid in sorted(selected_facts):
+            row = conn.execute("SELECT source_ids FROM facts WHERE id=?", (fid,)).fetchone()
+            remaining = set(trust.parse_source_ids(row["source_ids"])) - strip_sources if row else set()
+            if remaining:
+                strip_fact_ids.add(fid)
+            else:
+                fact_ids.add(fid)
+        summary_ids = set()
+        for sid in sorted(selected_summaries):
+            row = conn.execute("SELECT session_id, source_ids FROM summaries WHERE id=?", (sid,)).fetchone()
+            if row is None:
+                continue
+            if session and row["session_id"] == session:
+                summary_ids.add(sid)
+                continue
+            remaining = set(trust.parse_source_ids(row["source_ids"])) - strip_sources
+            if remaining:
+                strip_summary_ids.add(sid)
+            else:
+                summary_ids.add(sid)
+    if not fact_ids and not summary_ids and not strip_fact_ids and not strip_summary_ids:
+        return {
+            "deleted_facts": 0,
+            "deleted_summaries": 0,
+            "deleted_sources": 0,
+            "stripped_facts": 0,
+            "stripped_summaries": 0,
+            "stripped_fact_ids": [],
+            "stripped_summary_ids": [],
+            "clean": True,
+            "verify": None,
+        }
     if dry_run:
         return {
             "dry_run": True,
             "fact_ids": sorted(fact_ids),
             "summary_ids": sorted(summary_ids),
+            "strip_fact_ids": sorted(strip_fact_ids),
+            "strip_summary_ids": sorted(strip_summary_ids),
             "deleted_facts": 0,
             "deleted_summaries": 0,
             "deleted_sources": 0,
+            "stripped_facts": 0,
+            "stripped_summaries": 0,
             "clean": True,
             "verify": None,
         }
@@ -177,6 +261,14 @@ def forget(
             hashes.append(row["content_hash"])
             summary_hashes[sid] = row["content_hash"]
             affected_sources.update(trust.parse_source_ids(row["source_ids"]))
+    for fid in sorted(strip_fact_ids):
+        row = conn.execute("SELECT source_ids FROM facts WHERE id=?", (fid,)).fetchone()
+        if row:
+            affected_sources.update(set(trust.parse_source_ids(row["source_ids"])) & strip_sources)
+    for sid in sorted(strip_summary_ids):
+        row = conn.execute("SELECT source_ids FROM summaries WHERE id=?", (sid,)).fetchone()
+        if row:
+            affected_sources.update(set(trust.parse_source_ids(row["source_ids"])) & strip_sources)
 
     now = db.now_ts()
     affected_entities: set[int] = set()
@@ -184,6 +276,46 @@ def forget(
         for r in conn.execute("SELECT entity_id FROM fact_entities WHERE fact_id=?", (fid,)):
             affected_entities.add(int(r["entity_id"]))
     with conn:
+        for fid in sorted(strip_fact_ids):
+            row = conn.execute("SELECT source_ids, trust FROM facts WHERE id=?", (fid,)).fetchone()
+            if row is None:
+                continue
+            old_sources = set(trust.parse_source_ids(row["source_ids"]))
+            remaining = sorted(old_sources - strip_sources)
+            removed = sorted(old_sources & strip_sources)
+            new_trust = _trust_from_sources(conn, set(remaining)) or row["trust"]
+            conn.execute(
+                "UPDATE facts SET source_ids=?, trust=?, updated_at=? WHERE id=?",
+                (json.dumps(remaining), new_trust, now, fid),
+            )
+            db.audit(
+                conn,
+                "forget_strip",
+                actor="user",
+                target_type="fact",
+                target_id=fid,
+                detail={"removed_sources": removed, "remaining_sources": remaining, "trust": new_trust},
+            )
+        for sid in sorted(strip_summary_ids):
+            row = conn.execute("SELECT source_ids, trust FROM summaries WHERE id=?", (sid,)).fetchone()
+            if row is None:
+                continue
+            old_sources = set(trust.parse_source_ids(row["source_ids"]))
+            remaining = sorted(old_sources - strip_sources)
+            removed = sorted(old_sources & strip_sources)
+            new_trust = _trust_from_sources(conn, set(remaining)) or row["trust"]
+            conn.execute(
+                "UPDATE summaries SET source_ids=?, trust=?, updated_at=? WHERE id=?",
+                (json.dumps(remaining), new_trust, now, sid),
+            )
+            db.audit(
+                conn,
+                "forget_strip",
+                actor="user",
+                target_type="summary",
+                target_id=sid,
+                detail={"removed_sources": removed, "remaining_sources": remaining, "trust": new_trust},
+            )
         if fact_ids:
             placeholders = ",".join("?" for _ in fact_ids)
             conn.execute(
@@ -251,7 +383,14 @@ def forget(
             actor="user",
             target_type="memory",
             target_id=",".join([f"fact:{x}" for x in sorted(fact_ids)] + [f"summary:{x}" for x in sorted(summary_ids)]),
-            detail={"facts": sorted(fact_ids), "summaries": sorted(summary_ids), "sources": to_delete_sources, "reason": reason},
+            detail={
+                "facts": sorted(fact_ids),
+                "summaries": sorted(summary_ids),
+                "stripped_facts": sorted(strip_fact_ids),
+                "stripped_summaries": sorted(strip_summary_ids),
+                "sources": to_delete_sources,
+                "reason": reason,
+            },
         )
     conn.commit()
 
@@ -267,6 +406,10 @@ def forget(
         "deleted_sources": len(to_delete_sources),
         "deleted_fact_ids": sorted(fact_ids),
         "deleted_summary_ids": sorted(summary_ids),
+        "stripped_facts": len(strip_fact_ids),
+        "stripped_summaries": len(strip_summary_ids),
+        "stripped_fact_ids": sorted(strip_fact_ids),
+        "stripped_summary_ids": sorted(strip_summary_ids),
     }
     if verify:
         result["verify"] = verify_forget(conn, db_path, texts=texts, hashes=hashes, fact_ids=fact_ids, summary_ids=summary_ids)

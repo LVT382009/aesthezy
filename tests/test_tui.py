@@ -4,6 +4,10 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("textual")
+
 from textual.widgets import DataTable, Input, Markdown, Static, Switch, TabbedContent, TextArea
 
 from aesthezy import cli, config, db
@@ -20,10 +24,11 @@ def _env(monkeypatch, mock_server, tmp_path):
 
 
 def _fake_models(monkeypatch, fake_embedder, fake_reranker):
-    monkeypatch.setattr("aesthezy.retain.get_embedder", lambda: fake_embedder)
-    monkeypatch.setattr("aesthezy.recall.get_embedder", lambda: fake_embedder)
+    monkeypatch.setattr("aesthezy.retain.get_embedder", lambda *a, **k: fake_embedder)
+    monkeypatch.setattr("aesthezy.recall.get_embedder", lambda *a, **k: fake_embedder)
     monkeypatch.setattr("aesthezy.recall.get_reranker", lambda: fake_reranker)
-    monkeypatch.setattr("aesthezy.forget.get_embedder", lambda: fake_embedder)
+    monkeypatch.setattr("aesthezy.forget.get_embedder", lambda *a, **k: fake_embedder)
+    monkeypatch.setattr("aesthezy.tui.get_embedder", lambda *a, **k: fake_embedder)
 
 
 async def _wait_for(pilot, predicate, timeout: float = 15.0) -> None:

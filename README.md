@@ -102,7 +102,10 @@ aesthezy models verify
 Models live in `~/.aesthezy/models/` (override with `AESTHEZY_HOME`). `blink` is required; `mmarco` reranker is optional (recall still works without it). `granite` is an optional `deep_tier` (off by default, not wired into v0.1); `gte` is reserved and not active.
 
 Model roles in v0.1 (deliberately narrow):
-- **blink (embedding)** — candidate retrieval only. Cosine similarity is not treated as a semantic-equivalence or contradiction oracle: dedup/merge/skip refuse to merge across a negation flip, and the contradiction loop treats same-object negation flips deterministically.
+- **Embedding provider** — two choices, selectable in TUI **Cài đặt → Embedding model** or via `embedding.provider`:
+  - **Local** (default): `minishlab/blink-multilingual-64M-int8`, 256 dims, offline, no API key.
+  - **API**: `cohere/embed-v4.0` via Pollinations (`https://gen.pollinations.ai/v1/embeddings`), 256 dims (`dimensions: 256`), `input_type=query` for recall queries and `document` for stored memories; only the API key is configurable (`embedding.api_key` in `~/.aesthezy/config.json`, `embedding.remote.api_key` in DB, or `AESTHEZY_EMBEDDING_API_KEY`). Switching providers re-embeds existing facts/summaries in the TUI; CLI users run `aesthezy reindex --reembed`.
+  - Embeddings are for candidate retrieval only. Cosine similarity is not treated as a semantic-equivalence or contradiction oracle: dedup/merge/skip refuse to merge across a negation flip, and the contradiction loop treats same-object negation flips deterministically.
 - **mMARCO (reranker)** — ranks candidates only. Its top score is a calibrated threshold feature for abstention, not an answerability probability.
 - **LLM** — extractive compression + quote grounding + `add/update/merge/skip` decisions; never the sole authority (quotes are verified against the source, trust/negation/multi-valued guards apply).
 - **Decision model (R19)** — separate LLM yes/no judge used by recall after embedding + rerank. It receives the query and top candidates and returns `relevant` true/false per candidate; recall keeps only `true` and skips the score threshold when the judge answers. The decision model is **fixed** to Pollinations `respan/span-01-lite` (`https://gen.pollinations.ai/v1`); only its API key is configurable (`decision.api_key` / `AESTHEZY_DECISION_API_KEY`, or the TUI **Decision model** section). Changing the main LLM model/base URL/key does not affect it. Disable with `decision.enabled=false` / `AESTHEZY_DECISION_ENABLED=0` / `aesthezy recall --no-decision`. Respan TypeSafe `noul` format is used automatically (`{state, questions:{id:{type:"noul",instructions}}}`). If the judge is unavailable or errors, recall falls back to the calibrated thresholds (`tau_rerank=0.53`, `tau_dense=0.31`).
@@ -124,7 +127,7 @@ All commands print JSON by default (agent-friendly); add `--human` for readable 
 | `aesthezy pin 12` / `unpin 12` | Core memory (pinned trusted facts) |
 | `aesthezy audit` | Audit log |
 | `aesthezy config list/get/set` | Read or update DB settings (e.g. `llm.max_output_tokens`, `llm.stream`) |
-| `aesthezy reindex` | Rebuild the vector index from the `embeddings` table |
+| `aesthezy reindex` | Rebuild the vector index from the `embeddings` table (`--reembed` re-encodes all facts/summaries with the active embedding model) |
 | `aesthezy cleanup` | Prune old audit/cache/tombstones/revisions/resolved reviews (`--audit-days`, `--cache-days`, `--tombstone-days`, `--revision-days`, `--pending-days`, `--vacuum`) |
 | `aesthezy undo` | Undo the last retain operation (delete newly created facts/summaries, restore superseded rows and rewritten merge text) |
 | `aesthezy models list/pull/verify` | Model management |
@@ -174,16 +177,16 @@ Notes:
 - `scripts/calibrate_abstention.py` sweeps `tau_rerank` / `tau_dense` on the dev set (answerable vs unanswerable) under a false-abstain budget (default ≤2%), then picks the max-margin threshold. Current calibrated values: `tau_rerank=0.53`, `tau_dense=0.31`. These are thresholds calibrated on this dev set, not probabilities; recalibrate on your own data.
 - `granite` deep tier is reserved (not active in v0.1; default is single-tier blink + reranker); `gte` is downloaded/reserved but not wired.
 
-## Benchmark (LongMemEval oracle subset)
+## Benchmark (LongMemEval oracle)
 
-`scripts/bench_longmemeval.py` runs LongMemEval oracle/S with a fresh Aesthezy DB per question: retain haystack sessions → recall evidence → reader LLM answers → LLM judge. Results below are a **stratified subset, not full LongMemEval-S**.
+`scripts/bench_longmemeval.py` runs LongMemEval oracle/S with a fresh Aesthezy DB per question: retain haystack sessions → recall evidence → reader LLM answers → LLM judge.
 
-- **10-question oracle subset** (seed 20261225, free Pollinations Granite 8B): **6/10 correct (60%)**, 8/10 completed (75% among completed), 2 LLM JSON parse errors from the small model; evidence correct on 7/8 completed; abstention 2/4, non-abstention 4/6.
+- **Full 500-question oracle benchmark — current LLM** (`deepseek/deepseek-v4.1-flash-1214-free` via TokenRouter; 4 deterministic shards merged, 500 unique IDs): **333/500 correct (66.6%)**; **478/500 completed (95.6%)**; 22 errors (14 HTTP 429 rate limits, 8 empty-content responses). Accuracy among completed: **69.7%**. Abstention: **26/30 (86.7%)**; non-abstention: **307/470 (65.3%)**. By type: knowledge-update 91.0%, single-session-user 97.1%, single-session-assistant 53.6%, single-session-preference 40.0%, multi-session 58.7%, temporal-reasoning 55.6%. This is the full oracle set, not LongMemEval-S.
+- **20-question oracle subset — current LLM** (same seed, before the v0.1 improvements): **16/20 correct (80%)**, 20/20 completed, 0 errors; abstention 8/8 (100%), non-abstention 8/12 (66.7%).
+- **10-question oracle subset** (seed 20261225, free Pollinations Granite 8B): **6/10 correct (60%)**, 8/10 completed, 2 LLM JSON parse errors; abstention 2/4, non-abstention 4/6.
 - **z.ai GLM-4.7-Flash streaming smoke**: 1/1 correct; the 10-question attempt was blocked by z.ai HTTP 429 code `1113 Insufficient balance or no resource package` (no money spent).
-- **20-question oracle subset** (same seed, Granite 8B): **12/20 correct (60%)**, 18/20 completed (66.7% among completed), 2 LLM JSON parse errors from the 8B model; abstention 8/8 (100%), non-abstention 4/12 (33.3%).
-- **20-question oracle subset — current LLM** (`deepseek/deepseek-v4.1-flash-1214-free` via TokenRouter, same seed): **16/20 correct (80%)**, **20/20 completed**, 0 errors; abstention 8/8 (100%), non-abstention 8/12 (66.7%). Still a subset, not the full 500-question benchmark.
 
-Detailed tables and latency: [docs/benchmark-report.md](docs/benchmark-report.md).
+Detailed tables, failure breakdown, and latency: [docs/benchmark-report.md](docs/benchmark-report.md).
 
 Run it yourself (env `AESTHEZY_LLM_*` selects the model; the judge/reader use the same configured LLM):
 
@@ -210,6 +213,7 @@ index.rebuild(m.conn)
 - **Reasoning models return empty content**: increase `llm.max_output_tokens` (default 16384; override with `AESTHEZY_LLM_MAX_OUTPUT_TOKENS`). On `finish_reason=length` the client retries up to twice with doubled `max_tokens` (capped at 65536), then errors with a clear message.
 - **`retain` says LLM provider is required**: configure `llm.base_url` + `llm.model` (+ `llm.api_key`) in `~/.aesthezy/config.json` or via `AESTHEZY_LLM_*` env vars. Local Ollama/llama.cpp need no key.
 - **Decision model**: R19 uses the fixed Pollinations `respan/span-01-lite` judge; only its API key is needed (TUI **Cài đặt → Decision model**). If it is disabled/unavailable, recall falls back to thresholds; `--offline` disables both retain and the decision model (recall of existing data still works).
+- **Embedding model**: choose Local or API in TUI **Cài đặt → Embedding model**; the API option only asks for an API key. If you switch providers from the CLI, run `aesthezy reindex --reembed`; `aesthezy doctor` warns when the vector index was built with a different model. Offline mode requires the local provider.
 - **Timestamps are off by 7 hours**: set `timezone` to `Asia/Ho_Chi_Minh` (`aesthezy config set timezone Asia/Ho_Chi_Minh`); naive timestamps in retain, `recall --as-of`, and `forget --before/--after` use that zone. `AESTHEZY_TIMEZONE` overrides it.
 - **An update/merge replaced a trusted memory unexpectedly**: enable `retain.review_updates=true` (or set `retain.update_min_confidence`) so trusted updates/merges wait in `aesthezy review list`; approve to apply, reject to keep the old memory. If it already applied, run `aesthezy undo`.
 - **A retain/update/merge went wrong**: run `aesthezy undo` (or TUI **Lịch sử → Hoàn tác lần ghi cuối**) to reverse the most recent retain call. Undo restores superseded facts/summaries and rewritten merge text; it does not undo `forget` (which is intentionally irreversible).

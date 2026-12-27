@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import calendar
 import json
+import math
 import re
 import sqlite3
 import time
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -33,34 +34,74 @@ def _coerce_tz(tz: Any) -> tzinfo:
         return timezone.utc
 
 
-def parse_ts(value: Any, default: int | None = None, tz: Any = None) -> int:
-    """Parse epoch seconds/ms, ISO strings, or LongMemEval-style timestamps.
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+    "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7,
+    "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9, "october": 10, "oct": 10,
+    "november": 11, "nov": 11, "december": 12, "dec": 12,
+}
 
-    Naive timestamps are interpreted in the configured timezone (default UTC).
-    """
+
+def _to_local(ts: int | float, tz: Any = None) -> datetime:
+    zone = _coerce_tz(tz)
+    return (_EPOCH + timedelta(seconds=int(ts))).astimezone(zone)
+
+
+def day_start(ts: int | float, tz: Any = None) -> int:
+    zone = _coerce_tz(tz)
+    dt = _to_local(ts, zone)
+    return int((datetime(dt.year, dt.month, dt.day, tzinfo=zone) - _EPOCH).total_seconds())
+
+
+def day_end(ts: int | float, tz: Any = None) -> int:
+    zone = _coerce_tz(tz)
+    dt = _to_local(ts, zone)
+    return int((datetime(dt.year, dt.month, dt.day, tzinfo=zone) + timedelta(days=1) - _EPOCH).total_seconds())
+
+
+def _parse_ts_optional(value: Any, tz: Any = None) -> int | None:
     if value is None or value == "":
-        return now_ts() if default is None else default
+        return None
     if isinstance(value, bool):
-        return now_ts() if default is None else default
+        return None
     if isinstance(value, (int, float)):
         v = float(value)
+        if not math.isfinite(v):
+            return None
         if v > 1e12:
             v = v / 1000.0
         return int(v)
     s = str(value).strip()
     if not s:
-        return now_ts() if default is None else default
-    if re.fullmatch(r"\d+(\.\d+)?", s):
-        return parse_ts(float(s), default, tz=tz)
+        return None
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+        v = float(s)
+        if v > 1e12:
+            v = v / 1000.0
+        return int(v)
     zone = _coerce_tz(tz)
     # LongMemEval: "2023/05/20 (Sat) 02:21" or "2023/05/20 (Sat) 02:21:00"
-    m = re.match(r"^(\d{4})/(\d{1,2})/(\d{1,2})(?:\s*\([^)]*\))?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?", s)
+    m = re.match(r"^(\d{4})/(\d{1,2})/(\d{1,2})(?:\s*\([^)]*\))?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$", s)
     if m:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
         hh = int(m.group(4) or 0)
         mm = int(m.group(5) or 0)
         ss = int(m.group(6) or 0)
-        return int(datetime(y, mo, d, hh, mm, ss, tzinfo=zone).timestamp())
+        try:
+            return int(datetime(y, mo, d, hh, mm, ss, tzinfo=zone).timestamp())
+        except ValueError:
+            return None
+    # Month-year forms: YYYY-MM, YYYY/MM, Month YYYY.
+    m = re.fullmatch(r"(\d{4})[-/](\d{1,2})", s)
+    if m:
+        y, mo = int(m.group(1)), int(m.group(2))
+        if 1 <= mo <= 12:
+            return int(datetime(y, mo, 1, tzinfo=zone).timestamp())
+        return None
+    m = re.fullmatch(r"([A-Za-z]+)\s+(\d{4})", s)
+    if m and m.group(1).lower() in _MONTHS:
+        return int(datetime(int(m.group(2)), _MONTHS[m.group(1).lower()], 1, tzinfo=zone).timestamp())
     iso = s.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(iso)
@@ -75,15 +116,33 @@ def parse_ts(value: Any, default: int | None = None, tz: Any = None) -> int:
             return int(dt.timestamp())
         except ValueError:
             continue
+    return None
+
+
+def parse_ts(value: Any, default: int | None = None, tz: Any = None) -> int:
+    """Parse epoch seconds/ms, ISO strings, or LongMemEval-style timestamps.
+
+    Naive timestamps are interpreted in the configured timezone (default UTC).
+    Invalid values fall back to ``default`` (or now when default is None).
+    """
+    parsed = _parse_ts_optional(value, tz=tz)
+    if parsed is not None:
+        return parsed
     return now_ts() if default is None else default
 
 
+def parse_ts_strict(value: Any, tz: Any = None) -> int | None:
+    """Parse a timestamp, returning None for missing or invalid values."""
+    return _parse_ts_optional(value, tz=tz)
+
+
 def fmt_ts(ts: int | None, tz: Any = None) -> str:
-    if not ts:
+    if ts is None:
         return ""
     zone = _coerce_tz(tz)
-    label = "UTC" if zone is timezone.utc else (zone.tzname(datetime.fromtimestamp(int(ts), tz=zone)) or str(zone))
-    return datetime.fromtimestamp(int(ts), tz=zone).strftime(f"%Y-%m-%d %H:%M {label}")
+    dt = _to_local(int(ts), zone)
+    label = "UTC" if zone is timezone.utc else (zone.tzname(dt) or str(zone))
+    return dt.strftime(f"%Y-%m-%d %H:%M {label}")
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:

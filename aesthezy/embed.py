@@ -1,16 +1,91 @@
-"""Local encoders: blink (model2vec), mMARCO reranker (ONNX), granite deep tier (ONNX, optional)."""
+"""Embedding providers: local blink (model2vec) and hosted Cohere Embed v4; mMARCO reranker."""
 from __future__ import annotations
 
+import json
 import os
+import random
 import threading
+import time
+import urllib.error
+import urllib.request
 from typing import Any
 
 import numpy as np
 
-from . import models
+from . import config, models
+
+
+class EmbeddingError(RuntimeError):
+    pass
+
+
+class EmbeddingHTTPError(EmbeddingError):
+    pass
+
+
+class EmbeddingBillingError(EmbeddingError):
+    pass
+
+
+class EmbeddingContentionError(EmbeddingError):
+    pass
+
+
+_CONTENTION_PHRASES = (
+    "other requests in progress",
+    "requests in progress",
+    "wait for them to finish",
+    "send fewer at once",
+    "concurrent",
+)
+_BILLING_PHRASES = (
+    "insufficient balance",
+    "top up",
+    "needs $",
+    "available balance",
+    "credit",
+    "quota",
+    "payment",
+)
+
+
+def classify_http_error(status: int, detail: str) -> str:
+    """Classify an embedding HTTP error: contention, billing, retryable, non_retryable."""
+    text = str(detail or "").lower()
+    if int(status) == 402:
+        if any(p in text for p in _CONTENTION_PHRASES):
+            return "contention"
+        if any(p in text for p in _BILLING_PHRASES):
+            return "billing"
+        return "non_retryable"
+    if int(status) == 429 or 500 <= int(status) <= 599:
+        return "retryable"
+    return "non_retryable"
+
+
+def _retry_after_seconds(exc: urllib.error.HTTPError) -> float | None:
+    try:
+        value = exc.headers.get("Retry-After") if exc.headers is not None else None
+    except Exception:
+        value = None
+    if value is None:
+        return None
+    try:
+        return max(0.0, float(str(value).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+def _retry_delay(attempt: int, base: float, cap: float, retry_after: float | None) -> float:
+    if retry_after is not None:
+        return min(cap, retry_after)
+    delay = min(cap, base * (2 ** max(0, attempt - 1)))
+    return delay * random.uniform(0.7, 1.3)
 
 _LOCK = threading.Lock()
-_EMBEDDER: "Embedder | None" = None
+_EMBEDDER: "Any | None" = None
+_EMBEDDER_KEY: tuple[Any, ...] | None = None
+_EMBEDDER_INJECTED = False
 _RERANKER: "Reranker | None" = None
 _RERANKER_TRIED = False
 _GRANITE: "GraniteEmbedder | None" = None
@@ -43,6 +118,119 @@ class Embedder:
         norms = np.linalg.norm(vecs, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
         return (vecs / norms).astype(np.float32)
+
+
+class RemoteEmbedder:
+    """Hosted Cohere Embed v4 via Pollinations (OpenAI-compatible /embeddings)."""
+
+    model_id = config.EMBEDDING_REMOTE_MODEL
+    dim = config.EMBEDDING_REMOTE_DIM
+
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = config.EMBEDDING_REMOTE_BASE_URL,
+        model: str = config.EMBEDDING_REMOTE_MODEL,
+        dim: int = config.EMBEDDING_REMOTE_DIM,
+        timeout_s: float = 60.0,
+        batch_size: int = 64,
+    ) -> None:
+        key = "".join(ch for ch in str(api_key or "") if ch.isprintable()).strip()
+        if not key:
+            raise ValueError("Remote embedding model requires an API key")
+        self.api_key = key
+        self.base_url = str(base_url or config.EMBEDDING_REMOTE_BASE_URL).rstrip("/")
+        self.model_id = str(model or config.EMBEDDING_REMOTE_MODEL)
+        self.dim = int(dim or config.EMBEDDING_REMOTE_DIM)
+        self.timeout_s = float(timeout_s or 60.0)
+        self.batch_size = max(1, int(batch_size or 64))
+
+    def _request(self, texts: list[str], input_type: str) -> np.ndarray:
+        payload = {
+            "model": self.model_id,
+            "input": texts,
+            "input_type": input_type,
+            "dimensions": self.dim,
+        }
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}/embeddings",
+            data=data,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        last_exc: Exception | None = None
+        attempts = 0
+        while attempts < 4:
+            attempts += 1
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                kind = classify_http_error(exc.code, detail)
+                if kind == "billing":
+                    raise EmbeddingBillingError(
+                        f"embedding API billing error HTTP {exc.code}: {detail}"
+                    ) from exc
+                if kind == "contention":
+                    if attempts >= 4:
+                        raise EmbeddingContentionError(
+                            f"embedding API contention HTTP {exc.code} after {attempts} attempts: {detail}"
+                        ) from exc
+                    time.sleep(_retry_delay(attempts, 5.0, 60.0, _retry_after_seconds(exc)))
+                    continue
+                if kind == "retryable":
+                    if attempts >= 4:
+                        raise EmbeddingHTTPError(
+                            f"embedding API HTTP {exc.code} after {attempts} attempts: {detail}"
+                        ) from exc
+                    time.sleep(_retry_delay(attempts, 1.5, 30.0, _retry_after_seconds(exc)))
+                    continue
+                raise EmbeddingHTTPError(f"embedding API HTTP {exc.code}: {detail}") from exc
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if attempts >= 4:
+                    raise EmbeddingHTTPError(
+                        f"embedding API request failed after {attempts} attempts: {exc}"
+                    ) from exc
+                time.sleep(_retry_delay(attempts, 1.5, 30.0, None))
+                continue
+        else:  # pragma: no cover - loop always breaks or raises
+            raise last_exc or EmbeddingHTTPError("embedding API request failed")
+        rows = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(rows, list) or len(rows) != len(texts):
+            raise RuntimeError("embedding API returned an unexpected number of vectors")
+        try:
+            rows = sorted(rows, key=lambda r: int(r.get("index", 0)))
+            vecs = np.asarray([r["embedding"] for r in rows], dtype=np.float32)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError("embedding API returned malformed vectors") from exc
+        if vecs.ndim != 2 or vecs.shape[1] != self.dim:
+            raise RuntimeError(
+                f"embedding API returned dimension {vecs.shape[1] if vecs.ndim == 2 else 'unknown'}, expected {self.dim}"
+            )
+        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        return (vecs / norms).astype(np.float32)
+
+    def encode(self, texts: list[str] | str, input_type: str = "document") -> np.ndarray:
+        if isinstance(texts, str):
+            texts = [texts]
+        if not texts:
+            return np.zeros((0, self.dim), dtype=np.float32)
+        kind = "query" if str(input_type).strip().lower() == "query" else "document"
+        chunks: list[np.ndarray] = []
+        for i in range(0, len(texts), self.batch_size):
+            chunks.append(self._request([str(t) for t in texts[i : i + self.batch_size]], kind))
+        return np.vstack(chunks).astype(np.float32)
+
+    def encode_query(self, texts: list[str] | str) -> np.ndarray:
+        return self.encode(texts, input_type="query")
 
 
 class Reranker:
@@ -122,18 +310,53 @@ class GraniteEmbedder:
         return (vecs / norms).astype(np.float32)
 
 
-def get_embedder() -> Embedder:
-    global _EMBEDDER
+def build_embedder(cfg: dict[str, Any]) -> Any:
+    """Build an embedder from a resolved embedding config."""
+    provider = str(cfg.get("provider") or "local").strip().lower()
+    if provider == "remote":
+        if cfg.get("offline"):
+            raise RuntimeError("Remote embedding model is unavailable in offline mode; switch embedding.provider to local")
+        if not str(cfg.get("api_key") or "").strip():
+            raise RuntimeError(
+                "Remote embedding model requires an API key. Set it in TUI Settings or "
+                "AESTHEZY_EMBEDDING_API_KEY."
+            )
+        return RemoteEmbedder(
+            api_key=str(cfg.get("api_key") or ""),
+            base_url=str(cfg.get("base_url") or config.EMBEDDING_REMOTE_BASE_URL),
+            model=str(cfg.get("model") or config.EMBEDDING_REMOTE_MODEL),
+            dim=int(cfg.get("dim") or config.EMBEDDING_REMOTE_DIM),
+            timeout_s=float(cfg.get("timeout_s") or 60.0),
+        )
+    return Embedder()
+
+
+def get_embedder(conn: Any = None) -> Any:
+    global _EMBEDDER, _EMBEDDER_KEY, _EMBEDDER_INJECTED
+    if _EMBEDDER_INJECTED:
+        return _EMBEDDER
+    cfg = config.resolve_embedding_config(conn)
+    key = (
+        cfg.get("provider"),
+        cfg.get("model"),
+        cfg.get("dim"),
+        cfg.get("base_url"),
+        cfg.get("api_key"),
+        bool(cfg.get("offline")),
+    )
     with _LOCK:
-        if _EMBEDDER is None:
-            _EMBEDDER = Embedder()
+        if _EMBEDDER is None or _EMBEDDER_KEY != key:
+            _EMBEDDER = build_embedder(cfg)
+            _EMBEDDER_KEY = key
         return _EMBEDDER
 
 
 def set_embedder(embedder: Any) -> None:
-    """Test hook: inject a custom embedder."""
-    global _EMBEDDER
+    """Test hook: inject a custom embedder (pass None to reset)."""
+    global _EMBEDDER, _EMBEDDER_KEY, _EMBEDDER_INJECTED
     _EMBEDDER = embedder
+    _EMBEDDER_KEY = None
+    _EMBEDDER_INJECTED = embedder is not None
 
 
 def get_reranker() -> Reranker | None:

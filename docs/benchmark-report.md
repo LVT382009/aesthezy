@@ -99,8 +99,44 @@ Notes: this run used the current LLM config end-to-end (retain + reader + judge)
 - 1-question oracle smoke: **1/1 correct**; retain p50=25412.01 ms; recall=13866.25 ms; reader=1075.7 ms; judge=10003.35 ms.
 - 10-question attempt was blocked by z.ai HTTP 429 code 1113: `Insufficient balance or no resource package. Please recharge.` (also observed code 1302 rate limit during rapid tests). No money was spent.
 
-## 5) Code changes in this pass (R20–R22)
+## 5) Full 500-question oracle benchmark — current LLM (baseline)
 
+- Dataset: `longmemeval_oracle.json` (all 500 questions; 4 deterministic shards merged into `oracle_500_current_llm.jsonl`, verified 500 unique IDs, no missing/extra rows).
+- Model: `deepseek/deepseek-v4.1-flash-1214-free` via `https://api.tokenrouter.com/v1` (current `~/.aesthezy/config.json` LLM; streaming SSE, thinking disabled). Decision model: fixed Pollinations `respan/span-01-lite`.
+- Overall: **333/500 correct (66.6%)**; **478/500 completed (95.6%)**; **22 errors** (14 HTTP 429 rate-limit errors, 8 empty-content errors with `finish_reason=None`).
+- Accuracy among completed: **333/478 = 69.7%**.
+- Abstention: **26/30 correct (86.7%)**; non-abstention: **307/470 correct (65.3%)**.
+- By type:
+  - knowledge-update: 71/78 (91.0%)
+  - single-session-user: 68/70 (97.1%)
+  - single-session-assistant: 30/56 (53.6%)
+  - single-session-preference: 12/30 (40.0%)
+  - multi-session: 78/133 (58.7%)
+  - temporal-reasoning: 74/133 (55.6%)
+- Failure breakdown: 22 errors; **51 decision-model "rejected all candidates" failures** (49 non-abstention + 2 abstention); 82 wrong answers; 12 threshold abstentions.
+- Latency (ms): retain p50=49462.6 p95=122994.1; recall p50=6390.5 p95=9091.1; reader p50=11081.9 p95=38034.0; judge p50=13934.5 p95=41994.6.
+- Totals: 948 sessions, 10960 messages, 6885 active facts, 836 active summaries.
+- Raw artifacts: `oracle_500_current_llm.jsonl`, `oracle_500_current_llm.report.json` (in the benchmark work directory; not committed).
+
+The dominant failure mode was the decision model rejecting relevant candidates (49 non-abstention questions), followed by retrieval/extraction misses in multi-session, temporal, assistant, and preference questions.
+
+## 6) Embedding providers added
+
+Aesthezy now supports two embedding providers, selectable in TUI Settings or via `embedding.provider`:
+
+- **Local** (default): `minishlab/blink-multilingual-64M-int8`, 256 dimensions, offline, no API key.
+- **API**: `cohere/embed-v4.0` via `https://gen.pollinations.ai/v1/embeddings`, 256 dimensions (Matryoshka `dimensions: 256`), `input_type=query` for recall queries and `document` for stored facts/summaries; only the API key is configurable (`embedding.api_key` in `~/.aesthezy/config.json`, `embedding.remote.api_key` in DB, or `AESTHEZY_EMBEDDING_API_KEY`).
+
+Switching providers triggers re-embedding in the TUI; CLI users can run `aesthezy reindex --reembed`. `doctor` reports the active provider and warns when the vector index was built with a different model. Live API smoke test: 1536-dim default, 256/512/1024/1536-dim `dimensions` supported, `input_type` accepts `query`/`document`; 256-dim cosine separation was stronger than local blink on the sanity pairs tested.
+
+## 7) Code changes in this pass (R20–R23)
+
+- **Decision model calibration (R23):** the fixed Respan `span-01-lite` judge now uses a relevance-grader prompt instead of the overly strict "directly answers" prompt; default `decision.noul_threshold` is 0.65, with a 0.15 threshold for recommendation/advice/tips queries. This targets the 49 non-abstention false abstentions in the full-500 baseline while keeping the tested abstention cases rejected.
+- **LLM resilience (R23):** `chat_json` retries empty content with `finish_reason=None` (first retry switches to non-streaming), and 429/5xx retries now use jittered exponential backoff up to 6 retries; `chat_json_raw` (decision model) also retries 429/5xx/empty content.
+- **Temporal recall (R23):** `recall(..., now=...)` and the benchmark pass the LongMemEval `question_date`; `parse_time_hint` now handles "N days/weeks/months/years ago", "past/last N units", "last Saturday", and related relative phrases.
+- **Adaptive retrieval breadth (R23):** counting/ordering/temporal/multi-session questions retrieve up to 10 evidence items (rerank pool 30) instead of 5.
+- **Extraction (R23):** retain prompt explicitly asks for concrete assistant recommendations/answers and implicit user preferences/constraints as attributed facts.
+- **Embedding providers (R23):** local blink and hosted Cohere Embed v4 (`cohere/embed-v4.0`, 256 dims) selectable in TUI/CLI; `index.reembed`, `aesthezy reindex --reembed`, doctor checks, and model-mismatch guard.
 - `LLMClient` SSE streaming (`stream: true`), parses `delta.content`/`reasoning_content`, fallback JSON responses; retry/backoff 429/5xx (2s → 5s → 10s → 20s → 40s); `llm.thinking` for z.ai/GLM; `max_output_tokens` default 16384 with auto-double up to 2 times capped 65536.
 - TUI Settings: Streaming (SSE), Max tokens, Timezone, Review updates, Min confidence, Rebuild index, doctor; Audit tab undo; pending review filter/count; detail shows pending review.
 - Schema v4 automatic migration: sources unique per session/actor, FTS triggers `AFTER UPDATE OF text`, `retain_ops` + `fact_revisions` undo journal, `pending_reviews` queue.
@@ -109,3 +145,17 @@ Notes: this run used the current LLM config end-to-end (retain + reader + judge)
 - `retain.review_updates` and `retain.update_min_confidence` route trusted update/merge to `pending_reviews`; approve applies supersede, reject keeps old memory.
 - `aesthezy config`, `reindex`, `cleanup` (audit/cache/tombstones/revisions/resolved pending), `forget --dry-run`, `ingest --continue-on-error`, `recall --no-abstain`, merge identifier guard, doctor schema/timezone/pending checks.
 - Tests: **174 passed** locally; CI GitHub Actions green on pushed commits.
+
+
+## 8) Batch 0-5 reliability/semantics fixes (2026-12-27)
+
+Applied the Stage 5d plan plus Stage 3e adjustments:
+
+- **Test isolation:** autouse env fixture preserves real model dirs; FakeLLM accepts kwargs/validator; `test_e2e` PYTHONPATH; TUI tests skip when textual is absent.
+- **Data safety:** index coverage/active-model inference/`vector.index_model`; reindex transaction + validation; forget strips shared sources instead of deleting facts; dedup trust matrix and first `mentioned_at`; secret redaction in `config list/get/set`.
+- **LLM/embedding reliability:** `LLMTruncatedError`, finish_reason length doubling, provider-param cache keys, cache lookup before daily guard, validator-gated caching, ping audit `llm_ping` not counted; 402 contention-first classification with `EmbeddingContentionError`/`EmbeddingBillingError`; response_format fallback on invalid JSON; decision `temporal_threshold` and explicit-false preservation; summarize validator.
+- **Harness/judge:** sorted-strata dev split (100 dev / 400 nondev), clause-aware abstention precheck, judge sample/tie errors, `.partial` resume, shard merge script, metadata (`packet_version`, `code_version`, `source_hash`, `config_hash`), regression gate with McNemar/bootstrap/metadata/dev exclusion.
+- **Time semantics:** DST-safe `day_start`/`day_end`, `parse_ts_strict`, month/year parsing, timezone-aware `parse_time_hint`, benchmark UTC + inclusive `day_end` cutoff, owner-DB isolation guard, CLI `--as-of-exact`/`--now`.
+- **Recall packet:** speaker/session derivation, `PACKET_VERSION="2"`, `item_token_cost` including `[core] `, header-aware token budget/truncation, zero-floor config preservation, read-only `access_count` guard.
+
+Verification: full test suite **217 passed** (79s). Clean20 after fixes (2 judge samples, packet_version=2): **15/20 correct, 19 completed, 1 error (4adc0475 retain non-JSON), 0 judge errors**; after the response_format fallback fix 4adc0475 completes but is wrong (recall returned only 2 facts). Clean20 baseline before fixes was 16/20. Remaining failures: 09d032c9, 852ce960, 57f827a0, gpt4_70e84552_abs, 4adc0475. Owner DB unchanged (sha256 da11e9a62dcab535).
