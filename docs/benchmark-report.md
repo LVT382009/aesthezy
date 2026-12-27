@@ -159,3 +159,10 @@ Applied the Stage 5d plan plus Stage 3e adjustments:
 - **Recall packet:** speaker/session derivation, `PACKET_VERSION="2"`, `item_token_cost` including `[core] `, header-aware token budget/truncation, zero-floor config preservation, read-only `access_count` guard.
 
 Verification: full test suite **217 passed** (79s). Clean20 after fixes (2 judge samples, packet_version=2): **15/20 correct, 19 completed, 1 error (4adc0475 retain non-JSON), 0 judge errors**; after the response_format fallback fix 4adc0475 completes but is wrong (recall returned only 2 facts). Clean20 baseline before fixes was 16/20. Remaining failures: 09d032c9, 852ce960, 57f827a0, gpt4_70e84552_abs, 4adc0475. Owner DB unchanged (sha256 da11e9a62dcab535).
+
+
+## 9) Final clean20 attempts and provider quota blocker (2026-12-27)
+
+- After extraction prompt update (numbers, facts inside questions, knowledge-update amounts): clean20 run `clean20_after_fixes2` = 13/20, 17 completed, 3 errors; `852ce960` and `gpt4_70e84552_abs` fixed, but `7e00a6cb`/`gpt4_65aabe59` regressed and `4adc0475` still missed two assists.
+- Final clean20 attempt `clean20_final` = 10/20, 15 completed, 5 retain errors + 1 judge error. All errors were the provider quota/abuse message: "Sorry, to prevent abuse of free resources, accounts that have not been recharged can only try 10 times... https://console.aihubmix.com/topup". The harness now detects this message and retries with backoff, but the free quota remains exhausted.
+- Commits pushed: `ff8595f` (Batch 0-5 fixes, tests, docs) and `949f142` (extraction prompt + provider quota handling). Full 500 fresh paired baseline is blocked until quota resets, another free model/provider is chosen, or the owner approves spend.
