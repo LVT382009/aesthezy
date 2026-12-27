@@ -175,6 +175,7 @@ class LLMClient:
         headers = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream" if use_stream else "application/json",
+            "User-Agent": "Aesthezy/0.1",
         }
         if self.cfg.get("api_key"):
             headers["Authorization"] = f"Bearer {self.cfg['api_key']}"
