@@ -166,3 +166,11 @@ Verification: full test suite **217 passed** (79s). Clean20 after fixes (2 judge
 - After extraction prompt update (numbers, facts inside questions, knowledge-update amounts): clean20 run `clean20_after_fixes2` = 13/20, 17 completed, 3 errors; `852ce960` and `gpt4_70e84552_abs` fixed, but `7e00a6cb`/`gpt4_65aabe59` regressed and `4adc0475` still missed two assists.
 - Final clean20 attempt `clean20_final` = 10/20, 15 completed, 5 retain errors + 1 judge error. All errors were the provider quota/abuse message: "Sorry, to prevent abuse of free resources, accounts that have not been recharged can only try 10 times... https://console.aihubmix.com/topup". The harness now detects this message and retries with backoff, but the free quota remains exhausted.
 - Commits pushed: `ff8595f` (Batch 0-5 fixes, tests, docs) and `949f142` (extraction prompt + provider quota handling). Full 500 fresh paired baseline is blocked until quota resets, another free model/provider is chosen, or the owner approves spend.
+
+
+## 10) Localhost provider clean20 result (2026-12-28)
+
+- Provider: `http://127.0.0.1:8787/v1`, model `deepseek/deepseek-v4.1-flash-1214-ads` (no API key; owner asked to use it).
+- Clean20 with 2 judge samples, `packet_version="2"`: **20/20 correct (100%)**, 20 completed, 0 errors, 0 judge errors; abstention 8/8, non-abstention 12/12; all question types 100%; judge agreement 1.0.
+- Artifacts: `clean20_local.jsonl`, `clean20_local.report.json`.
+- Latency: retain p50 190s / p95 459s; recall p50 9.2s; reader p50 14.3s; judge p50 10.3s. Facts total 1097 (vs 250 with Pollinations), so the localhost model extracts much more aggressively. Full 500 at this speed is ~60h; needs a faster provider or parallel shards.
